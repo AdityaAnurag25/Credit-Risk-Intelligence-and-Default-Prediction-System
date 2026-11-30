@@ -48,8 +48,14 @@ API_CATEGORICAL_FIELDS: tuple[str, ...] = (
     "application_type",
 )
 
-# Mirrors notebooks/05_model_training.ipynb cell dc2cadd3 exactly. This is
-# today's leakage exposure, not a corrected one — a full leakage audit is separate follow-up work.
+# Columns removed from the model matrix after feature engineering. Started as a
+# copy of the original training notebook's drop list but now deliberately
+# diverges from it. The leakage entries below largely duplicate
+# credit_risk.data.leakage.LEAKY_COLUMNS, which runs earlier in the pipeline and
+# is the authoritative leakage list; keeping them here is a harmless safety net
+# for callers that skip drop_leaky_columns(). The other groups are not leakage:
+# they are excluded because they are identifiers, superseded raw dates, or not
+# appropriate as model inputs.
 DROP_COLUMNS: tuple[str, ...] = (
     # Target leakage / post-loan servicing
     "loan_status",
@@ -81,6 +87,14 @@ DROP_COLUMNS: tuple[str, ...] = (
     "url",
     # High-cardinality noisy text
     "emp_title",
+    # Excluded by design (not leakage): free text and fair-lending proxies, not
+    # collectable at serving time. `desc`/`title` are free text that would only
+    # become arbitrary LabelEncoder integer codes; `zip_code`/`addr_state` are
+    # geographic proxies for protected characteristics.
+    "desc",
+    "title",
+    "zip_code",
+    "addr_state",
     # Raw date columns
     "issue_d",
     "earliest_cr_line",

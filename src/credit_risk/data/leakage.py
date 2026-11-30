@@ -8,6 +8,12 @@ logger = logging.getLogger(__name__)
 # outcome (charge-off, hardship enrollment, debt settlement) directly
 # determines these values, so they leak the target into the feature matrix.
 #
+# Most hardship-program fields share the `hardship_` prefix, but three do not:
+# `deferral_term`, `payment_plan_start_date` and
+# `orig_projected_additional_accrued_interest`. They are only populated for
+# loans that entered a hardship plan after issuance, so they are listed here
+# explicitly alongside the prefixed family.
+#
 # Verified against the actual data/raw/loan.csv header. `last_fico_range_high`
 # and `last_fico_range_low` don't exist in this particular Kaggle export (it
 # omits FICO entirely) but are kept here for forward-compatibility with
@@ -17,6 +23,7 @@ LEAKY_COLUMNS: tuple[str, ...] = (
     "collection_recovery_fee",
     "debt_settlement_flag",
     "debt_settlement_flag_date",
+    "deferral_term",
     "funded_amnt",
     "funded_amnt_inv",
     "hardship_amount",
@@ -37,8 +44,10 @@ LEAKY_COLUMNS: tuple[str, ...] = (
     "last_pymnt_amnt",
     "last_pymnt_d",
     "next_pymnt_d",
+    "orig_projected_additional_accrued_interest",
     "out_prncp",
     "out_prncp_inv",
+    "payment_plan_start_date",
     "pymnt_plan",
     "recoveries",
     "settlement_amount",

@@ -1,5 +1,6 @@
 import json
 
+import pandas as pd
 import streamlit as st
 
 from credit_risk.api.decision import assign_decision
@@ -144,6 +145,34 @@ def _application_form() -> LoanApplication | None:
     )
 
 
+def format_reasons_for_display(
+    reasons: pd.DataFrame, submitted_values: dict[str, object]
+) -> pd.DataFrame:
+    """Prepare a `local_explanation` table for display in the dashboard.
+
+    Shows the value the applicant actually submitted where available (e.g.
+    sub_grade="B3"), falling back to the model's encoded numeric value for
+    columns the form doesn't cover — the same rule as the API's /score. The
+    resulting `value` column mixes strings and floats, which pyarrow cannot
+    serialise as a single column type, so it is cast to `str` for display.
+
+    Args:
+        reasons: Output of `local_explanation`, with `feature`, `value`,
+            `direction` and `magnitude` columns.
+        submitted_values: The application's fields, from `model_dump()`.
+
+    Returns:
+        A copy of `reasons` restricted to the display columns, with `value`
+        as strings.
+    """
+    display = reasons[["feature", "value", "direction", "magnitude"]].copy()
+    display["value"] = [
+        str(submitted_values.get(feature, value))
+        for feature, value in zip(display["feature"], display["value"], strict=True)
+    ]
+    return display
+
+
 def _render_result(model, application: LoanApplication) -> None:
     feature_names = list(model.feature_names_in_)
     category_vocab, feature_defaults = _load_vocab_and_defaults()
@@ -162,21 +191,10 @@ def _render_result(model, application: LoanApplication) -> None:
     explainer_model = _unwrap_tree_estimator(model)
     reasons = local_explanation(explainer_model, row, n=TOP_REASONS_COUNT)
 
-    # Show the value the applicant actually submitted where available (e.g.
-    # sub_grade="B3"), falling back to the model's encoded numeric value for
-    # the ~90 columns the form doesn't cover — same rule as the API's /score.
-    submitted_values = application.model_dump()
-    reasons["value"] = [
-        submitted_values.get(feature, value)
-        for feature, value in zip(reasons["feature"], reasons["value"], strict=True)
-    ]
+    reasons = format_reasons_for_display(reasons, application.model_dump())
 
     st.subheader("Top reasons")
-    st.dataframe(
-        reasons[["feature", "value", "direction", "magnitude"]],
-        hide_index=True,
-        width="stretch",
-    )
+    st.dataframe(reasons, hide_index=True, width="stretch")
 
 
 def main() -> None:

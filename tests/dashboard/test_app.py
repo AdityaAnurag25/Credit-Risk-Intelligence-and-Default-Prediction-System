@@ -1,9 +1,12 @@
 from pathlib import Path
 
+import pandas as pd
+import pyarrow as pa
 import pytest
 from streamlit.testing.v1 import AppTest
 
 from credit_risk.config import settings
+from credit_risk.dashboard.app import format_reasons_for_display
 from credit_risk.models.train import run_training
 
 FIXTURE_PATH = Path(__file__).resolve().parents[1] / "fixtures" / "synthetic_lending.csv"
@@ -60,3 +63,26 @@ def test_dashboard_scores_an_application_end_to_end(champion_env):
     assert "Probability of default" in metric_labels
     assert "Risk band" in metric_labels
     assert "Decision" in metric_labels
+    reasons_table = at.dataframe[0].value
+    assert all(isinstance(value, str) for value in reasons_table["value"])
+
+
+def test_format_reasons_for_display_casts_mixed_values_to_str():
+    reasons = pd.DataFrame(
+        {
+            "feature": ["sub_grade", "total_bc_limit"],
+            "value": [3.0, 15000.0],
+            "shap_value": [-0.26, -0.03],
+            "direction": ["decreases_risk", "decreases_risk"],
+            "magnitude": [0.26, 0.03],
+        }
+    )
+
+    display = format_reasons_for_display(reasons, {"sub_grade": "B3", "loan_amnt": 15000})
+
+    assert list(display.columns) == ["feature", "value", "direction", "magnitude"]
+    assert list(display["value"]) == ["B3", "15000.0"]
+    # Mixed str/float in one column is what made pyarrow raise ArrowTypeError
+    # inside st.dataframe; the cast column must serialise cleanly.
+    table = pa.Table.from_pandas(display)
+    assert table.schema.field("value").type == pa.string()
