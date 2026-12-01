@@ -18,7 +18,6 @@ class Settings(BaseSettings):
     processed_data_dir: Path = project_root / "data" / "processed"
     models_dir: Path = project_root / "models"
     outputs_dir: Path = project_root / "outputs"
-    dashboard_export_dir: Path = project_root / "dashboard" / "data_exports"
 
     random_seed: int = 42
 
@@ -32,6 +31,11 @@ class Settings(BaseSettings):
     # 2016-02 and for 60-month loans after 2014-02. Override with a JSON object, e.g.
     # CREDIT_RISK_MATURITY_CUTOFFS='{"36 months": "2016-01", "60 months": "2014-01"}'.
     maturity_cutoffs: dict[str, str] = {"36 months": "2016-01", "60 months": "2014-01"}
+
+    # SQLAlchemy URL of the PostgreSQL warehouse that `make load-db` fills. The default
+    # matches the `postgres` service in docker-compose.yml; override it with
+    # CREDIT_RISK_DATABASE_URL (see .env.example).
+    database_url: str = "postgresql+psycopg2://credit_risk:credit_risk@localhost:5432/credit_risk"
 
     mlflow_tracking_uri: str = f"sqlite:///{project_root / 'mlflow.db'}"
     mlflow_experiment_name: str = "credit_risk_pd"
