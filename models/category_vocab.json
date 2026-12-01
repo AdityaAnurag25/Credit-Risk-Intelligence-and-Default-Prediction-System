@@ -1,7 +1,8 @@
 {
   "term": [
     "36 months",
-    "60 months"
+    "60 months",
+    "unknown"
   ],
   "grade": [
     "A",
@@ -10,7 +11,8 @@
     "D",
     "E",
     "F",
-    "G"
+    "G",
+    "unknown"
   ],
   "sub_grade": [
     "A1",
@@ -47,7 +49,8 @@
     "G2",
     "G3",
     "G4",
-    "G5"
+    "G5",
+    "unknown"
   ],
   "emp_length": [
     "1 year",
@@ -61,7 +64,7 @@
     "8 years",
     "9 years",
     "< 1 year",
-    "nan"
+    "unknown"
   ],
   "home_ownership": [
     "ANY",
@@ -69,12 +72,14 @@
     "NONE",
     "OTHER",
     "OWN",
-    "RENT"
+    "RENT",
+    "unknown"
   ],
   "verification_status": [
     "Not Verified",
     "Source Verified",
-    "Verified"
+    "Verified",
+    "unknown"
   ],
   "purpose": [
     "car",
@@ -89,15 +94,54 @@
     "other",
     "renewable_energy",
     "small_business",
+    "unknown",
     "vacation",
     "wedding"
   ],
   "initial_list_status": [
     "f",
+    "unknown",
     "w"
   ],
-  "application_type": [
-    "Individual",
-    "Joint App"
+  "revol_util_bucket": [
+    "high",
+    "low",
+    "moderate",
+    "unknown",
+    "very_high"
+  ],
+  "dti_bucket": [
+    "high_dti",
+    "low_dti",
+    "moderate_dti",
+    "unknown",
+    "very_high_dti"
+  ],
+  "employment_stability": [
+    "medium_term",
+    "new",
+    "short_term",
+    "unknown"
+  ],
+  "inquiry_risk_bucket": [
+    "high_inquiry",
+    "low_inquiry",
+    "moderate_inquiry",
+    "unknown",
+    "very_high_inquiry"
+  ],
+  "delinquency_risk": [
+    "high_delinquency",
+    "low_delinquency",
+    "moderate_delinquency",
+    "no_delinquency",
+    "unknown"
+  ],
+  "loan_size_bucket": [
+    "large",
+    "medium",
+    "small",
+    "unknown",
+    "very_large"
   ]
 }
