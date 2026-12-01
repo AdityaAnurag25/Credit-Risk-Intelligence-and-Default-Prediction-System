@@ -6,8 +6,8 @@ from pydantic import BaseModel, Field
 class LoanApplication(BaseModel):
     """Application-time loan details — the model's safe (non-leaky) feature set.
 
-    Only fields available before a loan is issued are collected here, per
-    CLAUDE.md's Data Leakage Reference. The underlying model was trained on ~90
+    Only fields available before a loan is issued are collected here, so nothing
+    that changes after issuance can leak into the score. The underlying model was trained on ~90
     additional columns (bureau-report detail, joint-applicant fields, free text)
     that aren't realistic to collect on a loan application form; those are filled
     with neutral defaults at scoring time — see `credit_risk.api.features`.

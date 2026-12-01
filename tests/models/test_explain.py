@@ -60,3 +60,22 @@ def test_save_shap_plots_creates_both_pngs(tmp_path):
     assert bar_path.exists()
     assert summary_path.stat().st_size > 0
     assert bar_path.stat().st_size > 0
+
+
+def test_save_shap_plots_titles_both_plots(tmp_path, monkeypatch):
+    import matplotlib.pyplot as plt
+
+    titles = []
+    original_savefig = plt.savefig
+
+    def recording_savefig(*args, **kwargs):
+        titles.append([ax.get_title() for ax in plt.gcf().axes])
+        return original_savefig(*args, **kwargs)
+
+    monkeypatch.setattr(plt, "savefig", recording_savefig)
+    model, X = _tiny_fitted_model()
+
+    save_shap_plots(model, X, tmp_path, title="SHAP: xgboost")
+
+    assert len(titles) == 2
+    assert all("SHAP: xgboost" in figure_titles for figure_titles in titles)

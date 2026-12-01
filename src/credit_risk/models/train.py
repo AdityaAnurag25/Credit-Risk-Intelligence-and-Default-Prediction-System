@@ -225,8 +225,7 @@ def export_champion_artifact(
     }
     if maturity_cutoffs is not None:
         metadata["maturity_cutoffs"] = dict(maturity_cutoffs)
-    metadata_path = settings.models_dir / "champion_metadata.json"
-    metadata_path.write_text(json.dumps(metadata, indent=2))
+    _write_json(settings.models_dir / "champion_metadata.json", metadata)
 
     logger.info("Exported champion model to %s", model_path)
     return model_path
@@ -321,7 +320,7 @@ def build_model_matrices(
 
 def _write_json(path: Path, payload: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, indent=2))
+    path.write_text(json.dumps(payload, indent=2) + "\n")
 
 
 def write_serving_encoders(
@@ -542,6 +541,7 @@ def run_training(
             y_test,
             {"uncalibrated": y_prob, "isotonic": y_prob_calibrated},
             output_path=figures_dir / f"calibration_{model_name}.png",
+            title=f"Calibration curve: {model_name} (test vintages)",
         )
         logger.info("Saved calibration curve to %s", calibration_path)
         mlflow.log_artifact(str(calibration_path))
@@ -558,7 +558,9 @@ def run_training(
         logger.info("Saved feature importance to %s", importance_path)
         mlflow.log_artifact(str(importance_path))
 
-        summary_path, bar_path = save_shap_plots(model, X_shap_sample, figures_dir)
+        summary_path, bar_path = save_shap_plots(
+            model, X_shap_sample, figures_dir, title=f"SHAP: {model_name}"
+        )
         logger.info("Saved SHAP plots to %s and %s", summary_path, bar_path)
         mlflow.log_artifact(str(summary_path))
         mlflow.log_artifact(str(bar_path))

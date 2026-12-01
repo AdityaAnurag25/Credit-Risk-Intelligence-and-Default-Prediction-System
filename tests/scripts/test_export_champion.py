@@ -92,3 +92,12 @@ def test_export_still_works_for_runs_without_cutoff_params(isolated_settings):
 
     assert "maturity_cutoffs" not in metadata
     assert metadata["feature_names"]
+
+
+def test_exported_metadata_json_ends_with_a_newline(isolated_settings):
+    run_training("xgboost", str(FIXTURE_PATH), apply_maturity_filter=True)
+
+    _export_after_removing_local_artifacts()
+
+    text = (settings.models_dir / "champion_metadata.json").read_text()
+    assert text.endswith("}\n")

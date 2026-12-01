@@ -41,6 +41,7 @@ def plot_calibration_curve(
     probability_sets: dict[str, np.ndarray],
     output_path: Path,
     n_bins: int = 10,
+    title: str = "Calibration curve",
 ) -> Path:
     """Plot a reliability diagram for one or more sets of predicted probabilities.
 
@@ -50,6 +51,7 @@ def plot_calibration_curve(
             to predicted probability of the positive class.
         output_path: File path the figure is saved to. Parent directories are created.
         n_bins: Number of bins used to compute each reliability curve.
+        title: Figure title, e.g. naming the model the curves belong to.
 
     Returns:
         `output_path`, for convenience chaining.
@@ -67,7 +69,7 @@ def plot_calibration_curve(
 
     ax.set_xlabel("Mean predicted probability")
     ax.set_ylabel("Fraction of positives")
-    ax.set_title("Calibration curve")
+    ax.set_title(title)
     ax.legend()
     fig.tight_layout()
     fig.savefig(output_path)

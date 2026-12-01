@@ -82,3 +82,14 @@ def test_serving_encoders_are_written_and_copied_to_models_dir(frame, isolated_e
     assert set(defaults) == set(matrices.X_train.columns)
     assert all(value == value for value in defaults.values())  # no NaN
     assert edges == matrices.loan_size_edges
+
+
+def test_serving_encoder_json_files_end_with_a_newline(frame, isolated_encoder_paths):
+    matrices = build_model_matrices(frame)
+
+    write_serving_encoders(matrices.preprocessor, matrices.X_train, matrices.loan_size_edges)
+    export_serving_encoders()
+
+    for name in ("category_vocab.json", "feature_defaults.json", "loan_size_bins.json"):
+        text = (isolated_encoder_paths / "models" / name).read_text()
+        assert text.endswith("}\n") or text.endswith("]\n"), name
