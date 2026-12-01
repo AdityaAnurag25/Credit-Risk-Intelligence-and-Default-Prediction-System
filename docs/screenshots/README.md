@@ -1,9 +1,9 @@
 # Screenshots
 
-Referenced from the main [README](../../README.md). All four show champion **model version 5**
+Referenced from the main [README](../../README.md). All four were captured against champion **model version 5**
 (XGBoost + isotonic calibration, MLflow run `xgboost_20261201T165710Z`, registered as
-`credit_risk_pd_model` v5, trained under Python 3.11 with xgboost 3.2.0). They were captured with
-headless Chrome at a 1400x900 viewport, device scale 1, using the default dashboard inputs / the
+`credit_risk_pd_model` v5, trained under Python 3.11 with xgboost 3.2.0), using
+headless Chrome at a 1400x900 viewport, device scale 1, with the default dashboard inputs / the
 sample request from [RUNBOOK.md](../RUNBOOK.md#4-score-a-request).
 
 | File | Command | What it shows |
