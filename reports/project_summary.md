@@ -56,7 +56,8 @@ way it would be deployed, on vintages later than those it was trained on.
 1. **Three hardship columns were leaking.** `deferral_term`, `payment_plan_start_date` and
    `orig_projected_additional_accrued_interest` belong to the hardship program but lack the `hardship_`
    prefix, so a prefix-based filter missed them. They are populated only for loans that entered hardship
-   after issuance. Removing them cost about 0.005 AUC: a small number, but a real leak.
+   after issuance. Removing them cost 0.0030 AUC (0.7184 to 0.7154 in the audit); removing all seven
+   columns (these three plus the four excluded by design) cost 0.0047. A small number, but a real leak.
 2. **Immature labels inflated and skewed the old test set.** The old split tested on 2017-01 to 2018-12
    vintages, most of which were still open. The resolved subset of a young vintage over-represents fast
    defaulters and early prepayers, so the old test set was not representative and its numbers (AUC 0.719,
