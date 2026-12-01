@@ -6,6 +6,7 @@ from credit_risk.features.engineering import (
     LOAN_SIZE_BUCKET_LABELS,
     REVOL_UTIL_BUCKET_LABELS,
     build_features,
+    compute_loan_size_edges,
 )
 
 __all__ = [
@@ -16,4 +17,5 @@ __all__ = [
     "LOAN_SIZE_BUCKET_LABELS",
     "REVOL_UTIL_BUCKET_LABELS",
     "build_features",
+    "compute_loan_size_edges",
 ]

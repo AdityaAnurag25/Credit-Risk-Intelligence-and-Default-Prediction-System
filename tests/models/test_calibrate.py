@@ -60,3 +60,22 @@ def test_plot_calibration_curve_accepts_multiple_probability_sets(tmp_path):
     result = plot_calibration_curve(y_true, probs, output_path)
 
     assert result.exists()
+
+
+def test_plot_calibration_curve_uses_the_given_title(tmp_path, monkeypatch):
+    import matplotlib.figure
+
+    titles = []
+    original_savefig = matplotlib.figure.Figure.savefig
+
+    def recording_savefig(fig, *args, **kwargs):
+        titles.extend(ax.get_title() for ax in fig.axes)
+        return original_savefig(fig, *args, **kwargs)
+
+    monkeypatch.setattr(matplotlib.figure.Figure, "savefig", recording_savefig)
+    y_true = pd.Series([0, 0, 1, 1, 0, 1, 0, 1, 0, 1])
+    probs = {"isotonic": np.array([0.0, 0.1, 1.0, 0.9, 0.2, 0.8, 0.1, 0.7, 0.3, 1.0])}
+
+    plot_calibration_curve(y_true, probs, tmp_path / "c.png", title="Calibration curve: xgboost")
+
+    assert "Calibration curve: xgboost" in titles

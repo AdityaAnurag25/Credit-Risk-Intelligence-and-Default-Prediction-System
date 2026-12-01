@@ -1,0 +1,147 @@
+{
+  "term": [
+    "36 months",
+    "60 months",
+    "unknown"
+  ],
+  "grade": [
+    "A",
+    "B",
+    "C",
+    "D",
+    "E",
+    "F",
+    "G",
+    "unknown"
+  ],
+  "sub_grade": [
+    "A1",
+    "A2",
+    "A3",
+    "A4",
+    "A5",
+    "B1",
+    "B2",
+    "B3",
+    "B4",
+    "B5",
+    "C1",
+    "C2",
+    "C3",
+    "C4",
+    "C5",
+    "D1",
+    "D2",
+    "D3",
+    "D4",
+    "D5",
+    "E1",
+    "E2",
+    "E3",
+    "E4",
+    "E5",
+    "F1",
+    "F2",
+    "F3",
+    "F4",
+    "F5",
+    "G1",
+    "G2",
+    "G3",
+    "G4",
+    "G5",
+    "unknown"
+  ],
+  "emp_length": [
+    "1 year",
+    "10+ years",
+    "2 years",
+    "3 years",
+    "4 years",
+    "5 years",
+    "6 years",
+    "7 years",
+    "8 years",
+    "9 years",
+    "< 1 year",
+    "unknown"
+  ],
+  "home_ownership": [
+    "ANY",
+    "MORTGAGE",
+    "NONE",
+    "OTHER",
+    "OWN",
+    "RENT",
+    "unknown"
+  ],
+  "verification_status": [
+    "Not Verified",
+    "Source Verified",
+    "Verified",
+    "unknown"
+  ],
+  "purpose": [
+    "car",
+    "credit_card",
+    "debt_consolidation",
+    "educational",
+    "home_improvement",
+    "house",
+    "major_purchase",
+    "medical",
+    "moving",
+    "other",
+    "renewable_energy",
+    "small_business",
+    "unknown",
+    "vacation",
+    "wedding"
+  ],
+  "initial_list_status": [
+    "f",
+    "unknown",
+    "w"
+  ],
+  "revol_util_bucket": [
+    "high",
+    "low",
+    "moderate",
+    "unknown",
+    "very_high"
+  ],
+  "dti_bucket": [
+    "high_dti",
+    "low_dti",
+    "moderate_dti",
+    "unknown",
+    "very_high_dti"
+  ],
+  "employment_stability": [
+    "medium_term",
+    "new",
+    "short_term",
+    "unknown"
+  ],
+  "inquiry_risk_bucket": [
+    "high_inquiry",
+    "low_inquiry",
+    "moderate_inquiry",
+    "unknown",
+    "very_high_inquiry"
+  ],
+  "delinquency_risk": [
+    "high_delinquency",
+    "low_delinquency",
+    "moderate_delinquency",
+    "no_delinquency",
+    "unknown"
+  ],
+  "loan_size_bucket": [
+    "large",
+    "medium",
+    "small",
+    "unknown",
+    "very_large"
+  ]
+}

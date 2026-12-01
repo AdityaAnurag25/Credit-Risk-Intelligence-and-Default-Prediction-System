@@ -1,5 +1,6 @@
 import numpy as np
 import pandas as pd
+import pytest
 
 from credit_risk.features.engineering import (
     add_credit_exposure_score,
@@ -13,6 +14,8 @@ from credit_risk.features.engineering import (
     add_loan_size_bucket,
     add_revol_bal_to_income,
     add_revol_util_bucket,
+    build_features,
+    compute_loan_size_edges,
 )
 
 ZERO_INCOME_ROW = 1
@@ -53,6 +56,19 @@ def test_revol_util_bucket_assigns_expected_labels(raw_features_df: pd.DataFrame
 def test_revol_util_bucket_missing_value_is_nan(raw_features_df: pd.DataFrame):
     out = add_revol_util_bucket(raw_features_df)
     assert pd.isna(out["revol_util_bucket"].iloc[MISSING_VALUES_ROW])
+
+
+# Deliberate behavior change: the bins start at 0 and were left-open, so an exact 0
+# fell outside every bucket and became NaN (a spurious "nan" class in training).
+# include_lowest=True puts 0 in the first bucket.
+def test_revol_util_bucket_zero_lands_in_first_bucket():
+    out = add_revol_util_bucket(pd.DataFrame({"revol_util": [0.0, 0.0001]}))
+    assert list(out["revol_util_bucket"]) == ["low", "low"]
+
+
+def test_dti_bucket_zero_lands_in_first_bucket():
+    out = add_dti_bucket(pd.DataFrame({"dti": [0.0, 0.0001]}))
+    assert list(out["dti_bucket"]) == ["low_dti", "low_dti"]
 
 
 def test_dti_bucket_normal_value(raw_features_df: pd.DataFrame):
@@ -128,6 +144,60 @@ def test_loan_size_bucket_assigns_all_rows(raw_features_df: pd.DataFrame):
         "large",
         "very_large",
     }
+
+
+def test_compute_loan_size_edges_returns_train_quartiles():
+    loan_amnt = pd.Series([1000.0, 2000.0, 3000.0, 4000.0, 5000.0])
+    assert compute_loan_size_edges(loan_amnt) == [2000.0, 3000.0, 4000.0]
+
+
+def test_compute_loan_size_edges_rejects_non_distinct_quartiles():
+    with pytest.raises(ValueError, match="strictly increasing"):
+        compute_loan_size_edges(pd.Series([5000.0] * 10 + [6000.0]))
+
+
+def test_loan_size_bucket_with_edges_uses_them_not_the_frame():
+    edges = [5000.0, 10000.0, 20000.0]
+    df = pd.DataFrame({"loan_amnt": [5000.0, 5000.01, 10000.0, 20000.0, 20000.01]})
+
+    out = add_loan_size_bucket(df, loan_size_edges=edges)
+
+    # Right-closed like qcut: an amount equal to an edge stays in the lower bucket.
+    assert list(out["loan_size_bucket"]) == ["small", "medium", "medium", "large", "very_large"]
+
+
+def test_loan_size_bucket_extremes_land_in_end_buckets():
+    edges = [5000.0, 10000.0, 20000.0]
+    df = pd.DataFrame({"loan_amnt": [1.0, 1_000_000.0]})
+
+    out = add_loan_size_bucket(df, loan_size_edges=edges)
+
+    assert list(out["loan_size_bucket"]) == ["small", "very_large"]
+    assert list(out["loan_size_bucket"].cat.categories) == [
+        "small",
+        "medium",
+        "large",
+        "very_large",
+    ]
+
+
+def test_loan_size_bucket_single_row_works_with_edges():
+    out = add_loan_size_bucket(pd.DataFrame({"loan_amnt": [15000.0]}), [5000.0, 10000.0, 20000.0])
+    assert out["loan_size_bucket"].iloc[0] == "large"
+
+
+def test_loan_size_edges_match_qcut_on_the_rows_they_came_from(raw_features_df: pd.DataFrame):
+    edges = compute_loan_size_edges(raw_features_df["loan_amnt"])
+
+    with_edges = add_loan_size_bucket(raw_features_df, edges)["loan_size_bucket"]
+    with_qcut = add_loan_size_bucket(raw_features_df)["loan_size_bucket"]
+
+    assert list(with_edges.astype(str)) == list(with_qcut.astype(str))
+
+
+def test_build_features_passes_loan_size_edges_through(raw_features_df: pd.DataFrame):
+    out = build_features(raw_features_df, loan_size_edges=[1.0, 2.0, 3.0])
+    assert (out["loan_size_bucket"] == "very_large").all()
 
 
 def test_credit_exposure_score_normal(raw_features_df: pd.DataFrame):

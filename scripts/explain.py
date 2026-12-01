@@ -2,14 +2,14 @@ import argparse
 import logging
 
 import joblib
+import pandas as pd
 
 from credit_risk.config import settings
-from credit_risk.data import clean_and_label, drop_leaky_columns, load_raw_data
-from credit_risk.features import build_features
+from credit_risk.data import load_training_frame
 from credit_risk.models import (
+    build_model_matrices,
     global_importance,
     local_explanation,
-    prepare_model_matrix,
     save_shap_plots,
 )
 
@@ -34,20 +34,31 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=SHAP_SAMPLE_SIZE,
         help="Number of rows to sample for SHAP (never run SHAP on the full dataset).",
     )
+    parser.add_argument(
+        "--no-maturity-filter",
+        dest="apply_maturity_filter",
+        action="store_false",
+        help="Use every vintage instead of only those within settings.maturity_cutoffs. "
+        "Must match how the model was trained.",
+    )
     return parser.parse_args(argv)
 
 
-def run(model_path: str, data_path: str, sample_size: int) -> dict:
+def run(
+    model_path: str, data_path: str, sample_size: int, apply_maturity_filter: bool = True
+) -> dict:
     logger.info("Loading model from %s", model_path)
     model = joblib.load(model_path)
 
     logger.info("Rebuilding features from %s", data_path)
-    df = load_raw_data(data_path)
-    df = clean_and_label(df)
-    df = drop_leaky_columns(df)
-    df = build_features(df)
+    cutoffs = dict(settings.maturity_cutoffs) if apply_maturity_filter else None
+    df = load_training_frame(data_path, cutoffs=cutoffs)
 
-    X, _ = prepare_model_matrix(df, target_column=settings.target_column)
+    # Refits the loan-size edges and preprocessor on the train rows of the default
+    # time-based split; the fit is deterministic, so it reproduces the training-time
+    # encoding as long as the split matches the one used for training.
+    matrices = build_model_matrices(df)
+    X = pd.concat([matrices.X_train, matrices.X_val, matrices.X_test])
     X_sample = X.sample(n=min(sample_size, len(X)), random_state=settings.random_seed)
     logger.info("Sampled %d of %d rows for SHAP", len(X_sample), len(X))
 
@@ -68,7 +79,12 @@ def run(model_path: str, data_path: str, sample_size: int) -> dict:
 
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
-    run(model_path=args.model_path, data_path=args.data_path, sample_size=args.sample_size)
+    run(
+        model_path=args.model_path,
+        data_path=args.data_path,
+        sample_size=args.sample_size,
+        apply_maturity_filter=args.apply_maturity_filter,
+    )
 
 
 if __name__ == "__main__":

@@ -1,7 +1,10 @@
 import contextlib
 import json
 import logging
+import platform
 import shutil
+from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -10,6 +13,8 @@ import mlflow
 import mlflow.sklearn
 import numpy as np
 import pandas as pd
+import sklearn
+import xgboost
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import brier_score_loss
@@ -18,24 +23,39 @@ from sklearn.preprocessing import LabelEncoder, StandardScaler
 from xgboost import XGBClassifier
 
 from credit_risk.config import settings
-from credit_risk.data import clean_and_label, drop_leaky_columns, load_raw_data
-from credit_risk.features import build_features
+from credit_risk.data import load_training_frame
+from credit_risk.features import build_features, compute_loan_size_edges
 from credit_risk.models.calibrate import fit_isotonic_calibration, plot_calibration_curve
 from credit_risk.models.evaluate import evaluate
 from credit_risk.models.explain import global_importance, save_shap_plots, top_feature_names
-from credit_risk.validation import per_vintage_auc, psi, time_based_split
+from credit_risk.models.preprocess import DROP_COLUMNS, ModelMatrixPreprocessor
+from credit_risk.validation import TimeBasedSplit, per_vintage_auc, psi, time_based_split
 
 logger = logging.getLogger(__name__)
+
+
+def training_environment() -> dict[str, str]:
+    """Versions of Python and the libraries a pickled champion depends on.
+
+    Returns:
+        `python`, `scikit-learn`, `xgboost`, `numpy` and `pandas` versions.
+    """
+    return {
+        "python": platform.python_version(),
+        "scikit-learn": sklearn.__version__,
+        "xgboost": xgboost.__version__,
+        "numpy": np.__version__,
+        "pandas": pd.__version__,
+    }
+
 
 TOP_N_FEATURES_FOR_PSI = 5
 SHAP_SAMPLE_SIZE = 1000
 
 # Raw categorical columns exposed on the API's LoanApplication schema (the
 # application-time subset of the model's features — see credit_risk.api.schemas).
-# Their possible values come from the dataset, not a fixed code list, so — unlike
-# the pd.cut/pd.qcut bucket columns in credit_risk.features.engineering — a
-# vocabulary snapshot has to be persisted at training time for the API to encode
-# them consistently with what LabelEncoder saw during training.
+# The serving API can only encode them if the training vocabulary covers them, so
+# run_training warns when any of them is missing from category_vocab.json.
 API_CATEGORICAL_FIELDS: tuple[str, ...] = (
     "term",
     "grade",
@@ -48,46 +68,23 @@ API_CATEGORICAL_FIELDS: tuple[str, ...] = (
     "application_type",
 )
 
-# Mirrors notebooks/05_model_training.ipynb cell dc2cadd3 exactly. This is
-# today's leakage exposure, not a corrected one — a full leakage audit is separate follow-up work.
-DROP_COLUMNS: tuple[str, ...] = (
-    # Target leakage / post-loan servicing
-    "loan_status",
-    "last_pymnt_d",
-    "last_pymnt_amnt",
-    "next_pymnt_d",
-    "last_credit_pull_d",
-    # Recovery / collection leakage
-    "recoveries",
-    "collection_recovery_fee",
-    "total_rec_prncp",
-    "total_rec_int",
-    "total_rec_late_fee",
-    "total_pymnt",
-    "total_pymnt_inv",
-    "out_prncp",
-    "out_prncp_inv",
-    # Settlement leakage
-    "debt_settlement_flag",
-    "debt_settlement_flag_date",
-    "settlement_status",
-    "settlement_date",
-    "settlement_amount",
-    "settlement_percentage",
-    "settlement_term",
-    # Identifiers / metadata
-    "id",
-    "member_id",
-    "url",
-    # High-cardinality noisy text
-    "emp_title",
-    # Raw date columns
-    "issue_d",
-    "earliest_cr_line",
-)
-
 
 def prepare_model_matrix(df: pd.DataFrame, target_column: str) -> tuple[pd.DataFrame, pd.Series]:
+    """Encode an engineered frame into a numeric matrix, fitting on every row given.
+
+    For exploratory notebooks only. Median fills and label encodings are fitted on
+    all rows passed in, test rows included, so the result leaks test-set statistics
+    and its encodings are not the ones the serving API uses. The training pipeline
+    uses `ModelMatrixPreprocessor` (fitted on train rows only) via
+    `build_model_matrices` instead.
+
+    Args:
+        df: Output of `build_features`.
+        target_column: Name of the label column.
+
+    Returns:
+        `(X, y)`: the encoded feature matrix and the target.
+    """
     df = df.drop(columns=[c for c in DROP_COLUMNS if c in df.columns], errors="ignore")
     df = df.replace([np.inf, -np.inf], np.nan)
 
@@ -206,6 +203,7 @@ def export_champion_artifact(
     test_ks: float,
     test_gini: float,
     brier: float,
+    maturity_cutoffs: dict[str, str] | None = None,
 ) -> Path:
     """Dump the calibrated champion model to models/champion.joblib with metadata.
 
@@ -220,6 +218,11 @@ def export_champion_artifact(
         test_ks: KS statistic on the test vintage.
         test_gini: Gini coefficient on the test vintage.
         brier: Brier score of the calibrated model on the test vintage.
+        maturity_cutoffs: Per-term last issue month the model was trained on, if
+            the maturity filter was applied. Recorded in the metadata when given.
+
+    The metadata also records the active decision thresholds and risk band edges, and
+    the library versions of the environment the model is pickled in.
 
     Returns:
         Path to the written `champion.joblib` file.
@@ -241,39 +244,153 @@ def export_champion_artifact(
             "approve_below": settings.decision_approve_below,
             "reject_above": settings.decision_reject_above,
         },
+        "risk_band_edges": list(settings.risk_band_edges),
+        "environment": training_environment(),
     }
-    metadata_path = settings.models_dir / "champion_metadata.json"
-    metadata_path.write_text(json.dumps(metadata, indent=2))
+    if maturity_cutoffs is not None:
+        metadata["maturity_cutoffs"] = dict(maturity_cutoffs)
+    _write_json(settings.models_dir / "champion_metadata.json", metadata)
 
     logger.info("Exported champion model to %s", model_path)
     return model_path
 
 
 def export_serving_encoders() -> None:
-    """Copy the category vocabulary and feature defaults into models/, alongside champion.joblib.
+    """Copy the serving encoders into models/, alongside champion.joblib.
 
-    `run_training` always (re)writes these to `settings.category_vocab_path` /
-    `settings.feature_defaults_path` (under the gitignored `outputs/models/`), which
+    `run_training` always (re)writes the category vocabulary, feature defaults and
+    loan size bins to `settings.category_vocab_path`, `settings.feature_defaults_path`
+    and `settings.loan_size_bins_path` (under the gitignored `outputs/models/`), which
     the local/Docker API reads via a volume mount. Streamlit Community Cloud has no
     volume mounts — just a `git clone` — so the dashboard needs its own committed copy
-    to encode form inputs the same way the model saw them at training time.
+    of all three to encode form inputs exactly as the model saw them at training time.
     """
     settings.models_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy(settings.category_vocab_path, settings.models_dir / "category_vocab.json")
     shutil.copy(settings.feature_defaults_path, settings.models_dir / "feature_defaults.json")
-    logger.info("Copied category vocabulary and feature defaults into %s", settings.models_dir)
+    shutil.copy(settings.loan_size_bins_path, settings.models_dir / "loan_size_bins.json")
+    logger.info(
+        "Copied category vocabulary, feature defaults and loan size bins into %s",
+        settings.models_dir,
+    )
 
 
-def _category_vocabulary(df: pd.DataFrame, columns: tuple[str, ...]) -> dict[str, list[str]]:
-    """Snapshot the sorted-unique vocabulary LabelEncoder would fit for each column.
+@dataclass(frozen=True)
+class ModelMatrices:
+    """Train/val/test matrices plus the train-only state used to build them."""
 
-    `prepare_model_matrix` fits a fresh `LabelEncoder` on every call rather than
-    persisting one, so there's nothing the serving API can load to reproduce a
-    category's training-time integer code. This reproduces `LabelEncoder`'s own
-    `classes_ = sorted(unique(values))` logic (after the same NaN -> "unknown" fill
-    `prepare_model_matrix` applies) so the API can look up the same code by position.
+    split: TimeBasedSplit
+    loan_size_edges: list[float]
+    preprocessor: ModelMatrixPreprocessor
+    X_train: pd.DataFrame
+    y_train: pd.Series
+    X_val: pd.DataFrame
+    y_val: pd.Series
+    X_test: pd.DataFrame
+    y_test: pd.Series
+    test_dates: pd.Series
+    n_rows: int
+
+
+def build_model_matrices(
+    df: pd.DataFrame, train_frac: float = 0.7, val_frac: float = 0.15
+) -> ModelMatrices:
+    """Split chronologically, then build features and encodings from train rows only.
+
+    The split comes first, so the loan-size quartiles and every median fill and
+    category vocabulary are learned from the training vintages alone, then applied
+    unchanged to validation and test. The same fitted state is what the serving
+    API receives through the exported JSON files.
+
+    Args:
+        df: Output of `load_training_frame` (`issue_d` still a raw string is fine).
+        train_frac: Fraction of rows, by issue date, used for training.
+        val_frac: Fraction of rows held out for validation.
+
+    Returns:
+        A `ModelMatrices` bundle.
     """
-    return {col: sorted(df[col].fillna("unknown").astype(str).unique().tolist()) for col in columns}
+    split = time_based_split(
+        df, date_column=settings.issue_date_column, train_frac=train_frac, val_frac=val_frac
+    )
+    loan_size_edges = compute_loan_size_edges(df.loc[split.train_index, "loan_amnt"])
+    logger.info("Loan size edges from %d train rows: %s", len(split.train_index), loan_size_edges)
+
+    featured = build_features(df, loan_size_edges=loan_size_edges)
+
+    train_rows = featured.loc[split.train_index]
+    preprocessor = ModelMatrixPreprocessor().fit(train_rows, settings.target_column)
+    X_train, y_train = preprocessor.transform(train_rows)
+    del train_rows
+    X_val, y_val = preprocessor.transform(featured.loc[split.val_index])
+    X_test, y_test = preprocessor.transform(featured.loc[split.test_index])
+    if y_train is None or y_val is None or y_test is None:
+        raise KeyError(f"target column {settings.target_column!r} missing from the frame")
+
+    return ModelMatrices(
+        split=split,
+        loan_size_edges=loan_size_edges,
+        preprocessor=preprocessor,
+        X_train=X_train,
+        y_train=y_train,
+        X_val=X_val,
+        y_val=y_val,
+        X_test=X_test,
+        y_test=y_test,
+        test_dates=featured.loc[split.test_index, settings.issue_date_column],
+        n_rows=len(featured),
+    )
+
+
+def _write_json(path: Path, payload: object) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, indent=2) + "\n")
+
+
+def write_serving_encoders(
+    preprocessor: ModelMatrixPreprocessor,
+    X_train: pd.DataFrame,
+    loan_size_edges: list[float],
+) -> Mapping[str, Path]:
+    """Write the train-only encodings the serving API needs under `outputs/models/`.
+
+    - category_vocab.json: training vocabulary of every categorical column.
+    - feature_defaults.json: per-column median of the encoded training matrix, used
+      for model columns a loan application doesn't cover.
+    - loan_size_bins.json: the three training-quartile loan-size cut points.
+
+    Args:
+        preprocessor: The preprocessor fitted on the training rows.
+        X_train: The encoded training matrix.
+        loan_size_edges: Output of `compute_loan_size_edges` on the training rows.
+
+    Returns:
+        The written paths, keyed by file name.
+    """
+    # A field dropped because it was constant in train (e.g. application_type, when
+    # every training loan is an individual application) needs no vocabulary: the
+    # model never sees it.
+    dropped = set(preprocessor.dropped_constant_) | set(preprocessor.dropped_all_missing_)
+    missing_api_fields = [
+        f for f in API_CATEGORICAL_FIELDS if f not in preprocessor.classes_ and f not in dropped
+    ]
+    if missing_api_fields:
+        logger.warning(
+            "API categorical fields without a training vocabulary: %s", missing_api_fields
+        )
+
+    _write_json(settings.category_vocab_path, preprocessor.classes_)
+    _write_json(settings.feature_defaults_path, X_train.median().to_dict())
+    _write_json(settings.loan_size_bins_path, list(loan_size_edges))
+    logger.info(
+        "Saved category vocabulary, feature defaults and loan size bins to %s",
+        settings.category_vocab_path.parent,
+    )
+    return {
+        "category_vocab.json": settings.category_vocab_path,
+        "feature_defaults.json": settings.feature_defaults_path,
+        "loan_size_bins.json": settings.loan_size_bins_path,
+    }
 
 
 def run_training(
@@ -281,48 +398,50 @@ def run_training(
     data_path: str,
     train_frac: float = 0.7,
     val_frac: float = 0.15,
+    apply_maturity_filter: bool = True,
 ) -> dict:
     """Run the full training pipeline for one model, tracked as one MLflow run.
 
-    Loads and cleans the raw data, drops leakage columns, builds features, splits
-    chronologically by `issue_d`, trains `model_name`, evaluates it on the test
+    Loads and cleans the raw data, drops leakage columns and keeps only mature
+    vintages (unless `apply_maturity_filter` is False), then splits chronologically
+    by `issue_d` before anything is fitted: loan-size quartiles, median fills and
+    category vocabularies are learned from the training vintages only (see
+    `build_model_matrices`). Writes the serving encoders (category vocabulary,
+    feature defaults, loan size bins), trains `model_name`, evaluates it on the test
     vintage, calibrates it on the validation vintage, and computes SHAP global
-    importance. Logs params (model config, split boundaries, feature count), metrics
-    (AUC, KS, Gini, Brier, PSI), and artifacts (calibration curve, SHAP plots, feature
-    importance CSV) to MLflow. If `model_name` is "xgboost", the calibrated model is
-    also registered in the MLflow model registry as `settings.mlflow_registered_model_name`
-    under the "champion" alias.
+    importance. Logs params (model config, split boundaries, feature count, loan size
+    edges), metrics (AUC, KS, Gini, Brier, PSI), and artifacts (serving encoders,
+    fitted preprocessor, calibration curve, SHAP plots, feature importance CSV) to
+    MLflow. If `model_name` is "xgboost", the calibrated model is also registered in
+    the MLflow model registry as `settings.mlflow_registered_model_name` under the
+    "champion" alias.
 
     Args:
         model_name: One of "logistic", "random_forest", "xgboost".
         data_path: Path to the raw loan.csv.
         train_frac: Fraction of vintages used for training.
         val_frac: Fraction of vintages held out for validation (calibration).
+        apply_maturity_filter: Keep only vintages on or before
+            `settings.maturity_cutoffs` for their term, so labels are mature.
 
     Returns:
         The metrics dict (same shape as `evaluate()`, plus `per_vintage_auc`,
         `brier_score_raw`, `brier_score_calibrated`, `score_psi`, and `feature_psi`).
     """
-    logger.info("Loading raw data from %s", data_path)
-    df = load_raw_data(data_path)
-
-    logger.info("Cleaning and labeling %d rows", len(df))
-    df = clean_and_label(df)
-
-    logger.info("Dropping leaky columns")
-    df = drop_leaky_columns(df)
-
-    logger.info("Building features on %d rows", len(df))
-    df = build_features(df)
-
-    vocab = _category_vocabulary(df, API_CATEGORICAL_FIELDS)
-    settings.category_vocab_path.parent.mkdir(parents=True, exist_ok=True)
-    settings.category_vocab_path.write_text(json.dumps(vocab, indent=2))
-    logger.info("Saved category vocabulary to %s", settings.category_vocab_path)
-
-    split = time_based_split(
-        df, date_column=settings.issue_date_column, train_frac=train_frac, val_frac=val_frac
+    maturity_cutoffs = dict(settings.maturity_cutoffs) if apply_maturity_filter else None
+    logger.info(
+        "Loading training frame from %s (maturity cutoffs: %s)", data_path, maturity_cutoffs
     )
+    df = load_training_frame(data_path, cutoffs=maturity_cutoffs)
+
+    logger.info("Building model matrices from %d rows", len(df))
+    matrices = build_model_matrices(df, train_frac=train_frac, val_frac=val_frac)
+    del df
+    split = matrices.split
+    X_train, y_train = matrices.X_train, matrices.y_train
+    X_val, y_val = matrices.X_val, matrices.y_val
+    X_test, y_test = matrices.X_test, matrices.y_test
+    preprocessor = matrices.preprocessor
     logger.info(
         "Vintage boundaries — train: %s to %s | val: %s to %s | test: %s to %s",
         split.train_start.date(),
@@ -333,21 +452,7 @@ def run_training(
         split.test_end.date(),
     )
 
-    X, y = prepare_model_matrix(df, target_column=settings.target_column)
-    X_train, y_train = X.loc[split.train_index], y.loc[split.train_index]
-    X_val, y_val = X.loc[split.val_index], y.loc[split.val_index]
-    X_test, y_test = X.loc[split.test_index], y.loc[split.test_index]
-
-    # Per-column training median, in prepare_model_matrix's already-encoded space (so
-    # this doubles as the correct default for LabelEncoded categorical columns too, not
-    # just numeric ones — reusing its encoding rather than reimplementing LabelEncoder's
-    # class-to-code mapping). This is what the serving API fills in for the ~90 model
-    # columns a loan application doesn't realistically cover (bureau-report detail,
-    # joint-applicant fields, free text) — see credit_risk.api.features.
-    feature_defaults = X_train.median().to_dict()
-    settings.feature_defaults_path.parent.mkdir(parents=True, exist_ok=True)
-    settings.feature_defaults_path.write_text(json.dumps(feature_defaults, indent=2))
-    logger.info("Saved feature defaults to %s", settings.feature_defaults_path)
+    encoder_paths = write_serving_encoders(preprocessor, X_train, matrices.loan_size_edges)
 
     mlflow.set_tracking_uri(settings.mlflow_tracking_uri)
     mlflow.set_experiment(settings.mlflow_experiment_name)
@@ -361,7 +466,7 @@ def run_training(
         mlflow.log_params(
             {
                 "model_name": model_name,
-                "n_features": X.shape[1],
+                "n_features": X_train.shape[1],
                 "n_train": len(X_train),
                 "n_val": len(X_val),
                 "n_test": len(X_test),
@@ -373,17 +478,38 @@ def run_training(
                 "val_end": str(split.val_end.date()),
                 "test_start": str(split.test_start.date()),
                 "test_end": str(split.test_end.date()),
+                "n_rows": matrices.n_rows,
+                "n_dropped_all_missing": len(preprocessor.dropped_all_missing_),
+                "n_dropped_constant": len(preprocessor.dropped_constant_),
+                **{
+                    f"loan_size_edge_{position}": edge
+                    for position, edge in enumerate(matrices.loan_size_edges, start=1)
+                },
+                "maturity_filter_applied": apply_maturity_filter,
+                **{
+                    f"maturity_cutoff_{term.replace(' ', '_')}": month
+                    for term, month in (maturity_cutoffs or {}).items()
+                },
                 **_model_config(model),
             }
         )
-        mlflow.log_artifact(str(settings.category_vocab_path))
-        mlflow.log_artifact(str(settings.feature_defaults_path))
+        for path in encoder_paths.values():
+            mlflow.log_artifact(str(path))
+        mlflow.log_dict(preprocessor.to_dict(), "preprocessor.json")
+        mlflow.log_dict(
+            {
+                "dropped_all_missing": preprocessor.dropped_all_missing_,
+                "dropped_constant": preprocessor.dropped_constant_,
+                "loan_size_edges": matrices.loan_size_edges,
+            },
+            "preprocessing_summary.json",
+        )
 
         logger.info("Evaluating on %d holdout rows", len(X_test))
         metrics = evaluate(model, X_test, y_test)
         logger.info("Metrics: %s", metrics)
 
-        test_dates = df.loc[split.test_index, settings.issue_date_column]
+        test_dates = matrices.test_dates
         y_prob = model.predict_proba(X_test)[:, 1]
         vintage_auc = per_vintage_auc(test_dates, y_test, y_prob)
         logger.info("Per-vintage AUC (test set):\n%s", vintage_auc.to_string())
@@ -439,6 +565,7 @@ def run_training(
             y_test,
             {"uncalibrated": y_prob, "isotonic": y_prob_calibrated},
             output_path=figures_dir / f"calibration_{model_name}.png",
+            title=f"Calibration curve: {model_name} (test vintages)",
         )
         logger.info("Saved calibration curve to %s", calibration_path)
         mlflow.log_artifact(str(calibration_path))
@@ -455,7 +582,9 @@ def run_training(
         logger.info("Saved feature importance to %s", importance_path)
         mlflow.log_artifact(str(importance_path))
 
-        summary_path, bar_path = save_shap_plots(model, X_shap_sample, figures_dir)
+        summary_path, bar_path = save_shap_plots(
+            model, X_shap_sample, figures_dir, title=f"SHAP: {model_name}"
+        )
         logger.info("Saved SHAP plots to %s and %s", summary_path, bar_path)
         mlflow.log_artifact(str(summary_path))
         mlflow.log_artifact(str(bar_path))
@@ -492,6 +621,7 @@ def run_training(
                 test_ks=metrics["ks_statistic"],
                 test_gini=metrics["gini_coefficient"],
                 brier=brier_calibrated,
+                maturity_cutoffs=maturity_cutoffs,
             )
             export_serving_encoders()
 

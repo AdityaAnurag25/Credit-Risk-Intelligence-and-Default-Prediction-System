@@ -1,4 +1,5 @@
 import logging
+from collections.abc import Mapping
 
 import mlflow
 import mlflow.sklearn
@@ -8,6 +9,31 @@ from credit_risk.models.train import export_champion_artifact, export_serving_en
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger(__name__)
+
+
+MATURITY_CUTOFF_PARAM_PREFIX = "maturity_cutoff_"
+
+
+def maturity_cutoffs_from_params(params: Mapping[str, str]) -> dict[str, str] | None:
+    """Rebuild the per-term maturity cutoffs logged as MLflow run params.
+
+    `run_training` logs each cutoff as `maturity_cutoff_<term with underscores>`,
+    e.g. `maturity_cutoff_36_months = "2016-01"`; this maps them back to
+    `{"36 months": "2016-01"}`.
+
+    Args:
+        params: The MLflow run's params.
+
+    Returns:
+        The cutoffs keyed by term, or None for runs that logged none (trained
+        without the maturity filter, or before the filter existed).
+    """
+    cutoffs = {
+        key.removeprefix(MATURITY_CUTOFF_PARAM_PREFIX).replace("_", " "): value
+        for key, value in params.items()
+        if key.startswith(MATURITY_CUTOFF_PARAM_PREFIX)
+    }
+    return dict(sorted(cutoffs.items())) or None
 
 
 def main() -> None:
@@ -39,6 +65,7 @@ def main() -> None:
         test_ks=run.data.metrics["ks_statistic"],
         test_gini=run.data.metrics["gini_coefficient"],
         brier=run.data.metrics["brier_score_calibrated"],
+        maturity_cutoffs=maturity_cutoffs_from_params(run.data.params),
     )
 
     # Assumes outputs/models/{category_vocab,feature_defaults}.json on disk still

@@ -148,13 +148,16 @@ def local_explanation(
     return table.sort_values("magnitude", ascending=False).head(n).reset_index(drop=True)
 
 
-def save_shap_plots(model, X_sample: pd.DataFrame, output_dir: Path) -> tuple[Path, Path]:
+def save_shap_plots(
+    model, X_sample: pd.DataFrame, output_dir: Path, title: str | None = None
+) -> tuple[Path, Path]:
     """Save a SHAP beeswarm summary plot and a SHAP bar plot to `output_dir`.
 
     Args:
         model: A fitted classifier (or scaler + classifier `Pipeline`).
         X_sample: Feature matrix to explain (already capped to a reasonable sample size).
         output_dir: Directory the two PNGs are written to. Created if missing.
+        title: Optional title placed above both plots, e.g. naming the model.
 
     Returns:
         `(summary_plot_path, bar_plot_path)`.
@@ -167,15 +170,21 @@ def save_shap_plots(model, X_sample: pd.DataFrame, output_dir: Path) -> tuple[Pa
     summary_path = output_dir / "shap_summary.png"
     plt.figure()
     shap.summary_plot(explanation, X_sample, show=False)
+    if title:
+        plt.title(title)
     plt.tight_layout()
-    plt.savefig(summary_path)
+    plt.savefig(summary_path, bbox_inches="tight")
     plt.close()
 
     bar_path = output_dir / "shap_bar.png"
     plt.figure()
     shap.summary_plot(explanation, X_sample, plot_type="bar", show=False)
+    # shap's default label is wider than the figure and gets cut off; wrap it instead.
+    plt.xlabel("mean(|SHAP value|)\n(average impact on model output magnitude)")
+    if title:
+        plt.title(title)
     plt.tight_layout()
-    plt.savefig(bar_path)
+    plt.savefig(bar_path, bbox_inches="tight")
     plt.close()
 
     return summary_path, bar_path

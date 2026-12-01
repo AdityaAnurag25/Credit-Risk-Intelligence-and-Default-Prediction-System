@@ -3,11 +3,8 @@ from pathlib import Path
 
 from sklearn.metrics import roc_auc_score
 
-from credit_risk.config import settings
-from credit_risk.data import clean_and_label, drop_leaky_columns, load_raw_data
-from credit_risk.features import build_features
-from credit_risk.models import prepare_model_matrix, train
-from credit_risk.validation import time_based_split
+from credit_risk.data import load_training_frame
+from credit_risk.models import build_model_matrices, train
 
 FIXTURE_PATH = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "synthetic_lending.csv"
 AUC_THRESHOLD = 0.6
@@ -21,15 +18,15 @@ def run(data_path: Path = FIXTURE_PATH, auc_threshold: float = AUC_THRESHOLD) ->
     not to validate modelling quality. Skips MLflow logging, calibration, and SHAP
     — those are exercised by scripts/train.py's own tests, not this smoke check.
     """
-    df = load_raw_data(data_path)
-    df = clean_and_label(df)
-    df = drop_leaky_columns(df)
-    df = build_features(df)
+    # No maturity filter: the fixture's vintages (2015-2017) are mostly past the real
+    # cutoffs, and this check only guards against pipeline breakage.
+    df = load_training_frame(data_path, cutoffs=None)
 
-    split = time_based_split(df, date_column=settings.issue_date_column)
-    X, y = prepare_model_matrix(df, target_column=settings.target_column)
-    X_train, y_train = X.loc[split.train_index], y.loc[split.train_index]
-    X_test, y_test = X.loc[split.test_index], y.loc[split.test_index]
+    # Same flow as run_training: split first, then fit the loan-size edges and the
+    # preprocessor on the train rows only (deterministically) and transform the rest.
+    matrices = build_model_matrices(df)
+    X_train, y_train = matrices.X_train, matrices.y_train
+    X_test, y_test = matrices.X_test, matrices.y_test
 
     model = train(X_train, y_train, "xgboost")
     y_prob = model.predict_proba(X_test)[:, 1]

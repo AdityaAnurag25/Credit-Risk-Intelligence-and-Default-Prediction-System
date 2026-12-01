@@ -6,8 +6,8 @@ from pydantic import BaseModel, Field
 class LoanApplication(BaseModel):
     """Application-time loan details — the model's safe (non-leaky) feature set.
 
-    Only fields available before a loan is issued are collected here, per
-    CLAUDE.md's Data Leakage Reference. The underlying model was trained on ~90
+    Only fields available before a loan is issued are collected here, so nothing
+    that changes after issuance can leak into the score. The underlying model was trained on ~90
     additional columns (bureau-report detail, joint-applicant fields, free text)
     that aren't realistic to collect on a loan application form; those are filled
     with neutral defaults at scoring time — see `credit_risk.api.features`.
@@ -40,7 +40,13 @@ class LoanApplication(BaseModel):
     revol_util: float = Field(ge=0, le=150, description="Revolving line utilization rate (%).")
     total_acc: int = Field(ge=0, description="Total number of credit lines.")
     initial_list_status: str = Field(description='"w" (whole) or "f" (fractional).')
-    application_type: str = Field(description='"Individual" or "Joint App".')
+    # Individual only: the training vintages contain no joint applications (they
+    # first appear in the test period), so the model has nothing to score them with
+    # and application_type is dropped as a constant column. A "Joint App" request is
+    # rejected with 422 rather than scored as if it were an individual one.
+    application_type: Literal["Individual"] = Field(
+        description='Application type; only "Individual" is supported.'
+    )
 
 
 class TopReason(BaseModel):

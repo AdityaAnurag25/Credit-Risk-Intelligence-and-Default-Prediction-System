@@ -1,4 +1,4 @@
-.PHONY: install lint format test train evaluate explain export-champion mlflow-ui serve monitor docker-build docker-run compose-up compose-down clean
+.PHONY: install lint format test train evaluate explain export-champion figures load-db mlflow-ui serve monitor docker-build docker-run compose-up compose-down clean
 
 MODEL ?= xgboost
 MODEL_PATH ?=
@@ -27,6 +27,12 @@ explain:
 
 export-champion:
 	uv run python scripts/export_champion.py
+
+figures:
+	uv run python scripts/make_figures.py
+
+load-db:
+	uv run python scripts/load_warehouse.py
 
 mlflow-ui:
 	uv run mlflow ui --backend-store-uri sqlite:///mlflow.db --port 5000

@@ -29,6 +29,14 @@ def test_build_features_preserves_row_count(raw_features_df: pd.DataFrame):
 
 
 def test_build_features_does_not_mutate_input(raw_features_df: pd.DataFrame):
-    original_columns = list(raw_features_df.columns)
+    # build_features works on a shallow copy, so this guards against any step that
+    # writes into a shared column array instead of replacing the column.
+    original = raw_features_df.copy(deep=True)
     build_features(raw_features_df)
-    assert list(raw_features_df.columns) == original_columns
+    pd.testing.assert_frame_equal(raw_features_df, original)
+
+
+def test_build_features_with_edges_does_not_mutate_input(raw_features_df: pd.DataFrame):
+    original = raw_features_df.copy(deep=True)
+    build_features(raw_features_df, loan_size_edges=[5000.0, 10000.0, 20000.0])
+    pd.testing.assert_frame_equal(raw_features_df, original)

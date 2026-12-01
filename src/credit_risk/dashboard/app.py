@@ -1,9 +1,15 @@
 import json
 
+import pandas as pd
 import streamlit as st
 
 from credit_risk.api.decision import assign_decision
-from credit_risk.api.features import build_feature_row, load_category_vocab, load_feature_defaults
+from credit_risk.api.features import (
+    build_feature_row,
+    load_category_vocab,
+    load_feature_defaults,
+    load_loan_size_edges,
+)
 from credit_risk.api.risk_bands import assign_risk_band
 from credit_risk.api.schemas import LoanApplication
 from credit_risk.config import settings
@@ -19,7 +25,9 @@ EMP_LENGTH_OPTIONS = ["< 1 year", *[f"{n} years" for n in range(1, 10)], "10+ ye
 HOME_OWNERSHIP_OPTIONS = ["RENT", "MORTGAGE", "OWN", "OTHER"]
 VERIFICATION_OPTIONS = ["Verified", "Source Verified", "Not Verified"]
 INITIAL_LIST_STATUS_OPTIONS = ["w", "f"]
-APPLICATION_TYPE_OPTIONS = ["Individual", "Joint App"]
+# Joint applications are absent from the training vintages, so the model and the
+# API (see LoanApplication.application_type) only support individual ones.
+APPLICATION_TYPE_OPTIONS = ["Individual"]
 
 
 def _unwrap_tree_estimator(calibrated_model):
@@ -47,13 +55,14 @@ def _load_metadata() -> dict:
 
 
 @st.cache_data
-def _load_vocab_and_defaults() -> tuple[dict[str, list[str]], dict[str, float]]:
+def _load_serving_encoders() -> tuple[dict[str, list[str]], dict[str, float], list[float]]:
     # Committed alongside champion.joblib in models/ (not the gitignored
     # outputs/models/ the local/Docker API workflow uses) so the encoding these
     # rely on survives a plain `git clone` with no training run or volume mount.
     vocab = load_category_vocab(settings.models_dir / "category_vocab.json")
     defaults = load_feature_defaults(settings.models_dir / "feature_defaults.json")
-    return vocab, defaults
+    edges = load_loan_size_edges(settings.models_dir / "loan_size_bins.json")
+    return vocab, defaults, edges
 
 
 def _render_sidebar(metadata: dict) -> None:
@@ -73,8 +82,12 @@ def _render_sidebar(metadata: dict) -> None:
     if thresholds:
         st.sidebar.caption(
             f"Approve below {thresholds.get('approve_below')}, "
-            f"reject above {thresholds.get('reject_above')}"
+            f"reject at or above {thresholds.get('reject_above')}"
         )
+
+    band_edges = metadata.get("risk_band_edges")
+    if band_edges:
+        st.sidebar.caption("Risk band edges (PD): " + " / ".join(f"{e:.2f}" for e in band_edges))
 
 
 def _application_form() -> LoanApplication | None:
@@ -144,11 +157,41 @@ def _application_form() -> LoanApplication | None:
     )
 
 
+def format_reasons_for_display(
+    reasons: pd.DataFrame, submitted_values: dict[str, object]
+) -> pd.DataFrame:
+    """Prepare a `local_explanation` table for display in the dashboard.
+
+    Shows the value the applicant actually submitted where available (e.g.
+    sub_grade="B3"), falling back to the model's encoded numeric value for
+    columns the form doesn't cover — the same rule as the API's /score. The
+    resulting `value` column mixes strings and floats, which pyarrow cannot
+    serialise as a single column type, so it is cast to `str` for display.
+
+    Args:
+        reasons: Output of `local_explanation`, with `feature`, `value`,
+            `direction` and `magnitude` columns.
+        submitted_values: The application's fields, from `model_dump()`.
+
+    Returns:
+        A copy of `reasons` restricted to the display columns, with `value`
+        as strings.
+    """
+    display = reasons[["feature", "value", "direction", "magnitude"]].copy()
+    display["value"] = [
+        str(submitted_values.get(feature, value))
+        for feature, value in zip(display["feature"], display["value"], strict=True)
+    ]
+    return display
+
+
 def _render_result(model, application: LoanApplication) -> None:
     feature_names = list(model.feature_names_in_)
-    category_vocab, feature_defaults = _load_vocab_and_defaults()
+    category_vocab, feature_defaults, loan_size_edges = _load_serving_encoders()
 
-    row = build_feature_row(application, feature_names, category_vocab, feature_defaults)
+    row = build_feature_row(
+        application, feature_names, category_vocab, feature_defaults, loan_size_edges
+    )
     probability_default = float(model.predict_proba(row)[0, 1])
     risk_band = assign_risk_band(probability_default)
     decision = assign_decision(probability_default)
@@ -162,21 +205,10 @@ def _render_result(model, application: LoanApplication) -> None:
     explainer_model = _unwrap_tree_estimator(model)
     reasons = local_explanation(explainer_model, row, n=TOP_REASONS_COUNT)
 
-    # Show the value the applicant actually submitted where available (e.g.
-    # sub_grade="B3"), falling back to the model's encoded numeric value for
-    # the ~90 columns the form doesn't cover — same rule as the API's /score.
-    submitted_values = application.model_dump()
-    reasons["value"] = [
-        submitted_values.get(feature, value)
-        for feature, value in zip(reasons["feature"], reasons["value"], strict=True)
-    ]
+    reasons = format_reasons_for_display(reasons, application.model_dump())
 
     st.subheader("Top reasons")
-    st.dataframe(
-        reasons[["feature", "value", "direction", "magnitude"]],
-        hide_index=True,
-        width="stretch",
-    )
+    st.dataframe(reasons, hide_index=True, width="stretch")
 
 
 def main() -> None:
