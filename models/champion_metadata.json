@@ -1,6 +1,6 @@
 {
-  "model_version": "4",
-  "training_date": "2026-12-01T14:38:21.174282+00:00",
+  "model_version": "5",
+  "training_date": "2026-12-01T16:57:34.593184+00:00",
   "feature_names": [
     "loan_amnt",
     "term",
@@ -80,13 +80,26 @@
     "installment_to_income",
     "credit_exposure_score"
   ],
-  "test_auc": 0.7122730309507521,
-  "test_ks": 0.3089455946378329,
-  "test_gini": 0.42454606190150423,
-  "brier": 0.11642535136892468,
+  "test_auc": 0.712991796836059,
+  "test_ks": 0.30906826271671534,
+  "test_gini": 0.4259835936721179,
+  "brier": 0.11636720767864951,
   "decision_thresholds": {
     "approve_below": 0.2,
-    "reject_above": 0.5
+    "reject_above": 0.35
+  },
+  "risk_band_edges": [
+    0.07,
+    0.1,
+    0.15,
+    0.22
+  ],
+  "environment": {
+    "python": "3.11.15",
+    "scikit-learn": "1.9.0",
+    "xgboost": "3.2.0",
+    "numpy": "2.4.6",
+    "pandas": "2.3.3"
   },
   "maturity_cutoffs": {
     "36 months": "2016-01",
