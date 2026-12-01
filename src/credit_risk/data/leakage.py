@@ -68,3 +68,20 @@ def drop_leaky_columns(df: pd.DataFrame) -> pd.DataFrame:
     if present:
         logger.info("Dropping %d leaky column(s): %s", len(present), present)
     return df.drop(columns=present)
+
+
+# Raw columns that no feature or model ever uses, so the training loader skips them
+# when reading the CSV to save memory. Not leakage: identifiers, free text and
+# geographic fair-lending proxies. Every entry is also in
+# credit_risk.models.train.DROP_COLUMNS, so skipping them never changes the model
+# matrix (a test enforces this).
+NEVER_READ_COLUMNS: tuple[str, ...] = (
+    "id",
+    "member_id",
+    "url",
+    "emp_title",
+    "desc",
+    "title",
+    "zip_code",
+    "addr_state",
+)

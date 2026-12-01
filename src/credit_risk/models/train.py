@@ -18,7 +18,7 @@ from sklearn.preprocessing import LabelEncoder, StandardScaler
 from xgboost import XGBClassifier
 
 from credit_risk.config import settings
-from credit_risk.data import clean_and_label, drop_leaky_columns, load_raw_data
+from credit_risk.data import load_training_frame
 from credit_risk.features import build_features
 from credit_risk.models.calibrate import fit_isotonic_calibration, plot_calibration_curve
 from credit_risk.models.evaluate import evaluate
@@ -220,6 +220,7 @@ def export_champion_artifact(
     test_ks: float,
     test_gini: float,
     brier: float,
+    maturity_cutoffs: dict[str, str] | None = None,
 ) -> Path:
     """Dump the calibrated champion model to models/champion.joblib with metadata.
 
@@ -234,6 +235,8 @@ def export_champion_artifact(
         test_ks: KS statistic on the test vintage.
         test_gini: Gini coefficient on the test vintage.
         brier: Brier score of the calibrated model on the test vintage.
+        maturity_cutoffs: Per-term last issue month the model was trained on, if
+            the maturity filter was applied. Recorded in the metadata when given.
 
     Returns:
         Path to the written `champion.joblib` file.
@@ -256,6 +259,8 @@ def export_champion_artifact(
             "reject_above": settings.decision_reject_above,
         },
     }
+    if maturity_cutoffs is not None:
+        metadata["maturity_cutoffs"] = dict(maturity_cutoffs)
     metadata_path = settings.models_dir / "champion_metadata.json"
     metadata_path.write_text(json.dumps(metadata, indent=2))
 
@@ -295,10 +300,12 @@ def run_training(
     data_path: str,
     train_frac: float = 0.7,
     val_frac: float = 0.15,
+    apply_maturity_filter: bool = True,
 ) -> dict:
     """Run the full training pipeline for one model, tracked as one MLflow run.
 
-    Loads and cleans the raw data, drops leakage columns, builds features, splits
+    Loads and cleans the raw data, drops leakage columns, keeps only mature vintages
+    (unless `apply_maturity_filter` is False), builds features, splits
     chronologically by `issue_d`, trains `model_name`, evaluates it on the test
     vintage, calibrates it on the validation vintage, and computes SHAP global
     importance. Logs params (model config, split boundaries, feature count), metrics
@@ -312,19 +319,18 @@ def run_training(
         data_path: Path to the raw loan.csv.
         train_frac: Fraction of vintages used for training.
         val_frac: Fraction of vintages held out for validation (calibration).
+        apply_maturity_filter: Keep only vintages on or before
+            `settings.maturity_cutoffs` for their term, so labels are mature.
 
     Returns:
         The metrics dict (same shape as `evaluate()`, plus `per_vintage_auc`,
         `brier_score_raw`, `brier_score_calibrated`, `score_psi`, and `feature_psi`).
     """
-    logger.info("Loading raw data from %s", data_path)
-    df = load_raw_data(data_path)
-
-    logger.info("Cleaning and labeling %d rows", len(df))
-    df = clean_and_label(df)
-
-    logger.info("Dropping leaky columns")
-    df = drop_leaky_columns(df)
+    maturity_cutoffs = dict(settings.maturity_cutoffs) if apply_maturity_filter else None
+    logger.info(
+        "Loading training frame from %s (maturity cutoffs: %s)", data_path, maturity_cutoffs
+    )
+    df = load_training_frame(data_path, cutoffs=maturity_cutoffs)
 
     logger.info("Building features on %d rows", len(df))
     df = build_features(df)
@@ -387,6 +393,12 @@ def run_training(
                 "val_end": str(split.val_end.date()),
                 "test_start": str(split.test_start.date()),
                 "test_end": str(split.test_end.date()),
+                "n_rows": len(df),
+                "maturity_filter_applied": apply_maturity_filter,
+                **{
+                    f"maturity_cutoff_{term.replace(' ', '_')}": month
+                    for term, month in (maturity_cutoffs or {}).items()
+                },
                 **_model_config(model),
             }
         )
@@ -506,6 +518,7 @@ def run_training(
                 test_ks=metrics["ks_statistic"],
                 test_gini=metrics["gini_coefficient"],
                 brier=brier_calibrated,
+                maturity_cutoffs=maturity_cutoffs,
             )
             export_serving_encoders()
 

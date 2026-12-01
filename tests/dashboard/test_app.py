@@ -36,7 +36,13 @@ def champion_env(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "mlflow_experiment_name", "test_dashboard_experiment")
     monkeypatch.setattr(settings, "mlflow_registered_model_name", "test_dashboard_model")
 
-    run_training(model_name="xgboost", data_path=str(FIXTURE_PATH), train_frac=0.7, val_frac=0.15)
+    run_training(
+        model_name="xgboost",
+        data_path=str(FIXTURE_PATH),
+        train_frac=0.7,
+        val_frac=0.15,
+        apply_maturity_filter=False,
+    )
 
 
 def test_dashboard_shows_error_when_no_champion_model(tmp_path, monkeypatch):

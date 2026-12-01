@@ -4,7 +4,7 @@ from pathlib import Path
 from sklearn.metrics import roc_auc_score
 
 from credit_risk.config import settings
-from credit_risk.data import clean_and_label, drop_leaky_columns, load_raw_data
+from credit_risk.data import load_training_frame
 from credit_risk.features import build_features
 from credit_risk.models import prepare_model_matrix, train
 from credit_risk.validation import time_based_split
@@ -21,9 +21,9 @@ def run(data_path: Path = FIXTURE_PATH, auc_threshold: float = AUC_THRESHOLD) ->
     not to validate modelling quality. Skips MLflow logging, calibration, and SHAP
     — those are exercised by scripts/train.py's own tests, not this smoke check.
     """
-    df = load_raw_data(data_path)
-    df = clean_and_label(df)
-    df = drop_leaky_columns(df)
+    # No maturity filter: the fixture's vintages (2015-2017) are mostly past the real
+    # cutoffs, and this check only guards against pipeline breakage.
+    df = load_training_frame(data_path, cutoffs=None)
     df = build_features(df)
 
     split = time_based_split(df, date_column=settings.issue_date_column)

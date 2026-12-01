@@ -4,7 +4,7 @@ import logging
 import joblib
 
 from credit_risk.config import settings
-from credit_risk.data import clean_and_label, drop_leaky_columns, load_raw_data
+from credit_risk.data import load_training_frame
 from credit_risk.features import build_features
 from credit_risk.models import evaluate, prepare_model_matrix, top_feature_names
 from credit_risk.validation import per_vintage_auc, psi, time_based_split
@@ -30,21 +30,34 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--val-frac", type=float, default=0.15, help="Fraction of vintages held out for validation."
     )
+    parser.add_argument(
+        "--no-maturity-filter",
+        dest="apply_maturity_filter",
+        action="store_false",
+        help="Use every vintage instead of only those within settings.maturity_cutoffs. "
+        "Must match how the model was trained.",
+    )
     return parser.parse_args(argv)
 
 
-def run(model_path: str, data_path: str, train_frac: float, val_frac: float) -> dict:
+def run(
+    model_path: str,
+    data_path: str,
+    train_frac: float,
+    val_frac: float,
+    apply_maturity_filter: bool = True,
+) -> dict:
     logger.info("Loading model from %s", model_path)
     model = joblib.load(model_path)
 
     logger.info("Rebuilding the time-based holdout split from %s", data_path)
-    df = load_raw_data(data_path)
-    df = clean_and_label(df)
-    df = drop_leaky_columns(df)
+    cutoffs = dict(settings.maturity_cutoffs) if apply_maturity_filter else None
+    df = load_training_frame(data_path, cutoffs=cutoffs)
     df = build_features(df)
 
     # Reproduces the split rather than persisting one, so this only lines up with the model's
-    # actual training split if --train-frac/--val-frac match what was used for training. There's
+    # actual training split if --train-frac/--val-frac and the maturity filter (on unless
+    # --no-maturity-filter) match what was used for training. There's
     # no split ID stored alongside the saved model to verify this against.
     split = time_based_split(
         df, date_column=settings.issue_date_column, train_frac=train_frac, val_frac=val_frac
@@ -96,6 +109,7 @@ def main(argv: list[str] | None = None) -> None:
         data_path=args.data_path,
         train_frac=args.train_frac,
         val_frac=args.val_frac,
+        apply_maturity_filter=args.apply_maturity_filter,
     )
 
 

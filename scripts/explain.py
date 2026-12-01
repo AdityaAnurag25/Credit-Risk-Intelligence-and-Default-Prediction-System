@@ -4,7 +4,7 @@ import logging
 import joblib
 
 from credit_risk.config import settings
-from credit_risk.data import clean_and_label, drop_leaky_columns, load_raw_data
+from credit_risk.data import load_training_frame
 from credit_risk.features import build_features
 from credit_risk.models import (
     global_importance,
@@ -34,17 +34,25 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=SHAP_SAMPLE_SIZE,
         help="Number of rows to sample for SHAP (never run SHAP on the full dataset).",
     )
+    parser.add_argument(
+        "--no-maturity-filter",
+        dest="apply_maturity_filter",
+        action="store_false",
+        help="Use every vintage instead of only those within settings.maturity_cutoffs. "
+        "Must match how the model was trained.",
+    )
     return parser.parse_args(argv)
 
 
-def run(model_path: str, data_path: str, sample_size: int) -> dict:
+def run(
+    model_path: str, data_path: str, sample_size: int, apply_maturity_filter: bool = True
+) -> dict:
     logger.info("Loading model from %s", model_path)
     model = joblib.load(model_path)
 
     logger.info("Rebuilding features from %s", data_path)
-    df = load_raw_data(data_path)
-    df = clean_and_label(df)
-    df = drop_leaky_columns(df)
+    cutoffs = dict(settings.maturity_cutoffs) if apply_maturity_filter else None
+    df = load_training_frame(data_path, cutoffs=cutoffs)
     df = build_features(df)
 
     X, _ = prepare_model_matrix(df, target_column=settings.target_column)
@@ -68,7 +76,12 @@ def run(model_path: str, data_path: str, sample_size: int) -> dict:
 
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
-    run(model_path=args.model_path, data_path=args.data_path, sample_size=args.sample_size)
+    run(
+        model_path=args.model_path,
+        data_path=args.data_path,
+        sample_size=args.sample_size,
+        apply_maturity_filter=args.apply_maturity_filter,
+    )
 
 
 if __name__ == "__main__":
