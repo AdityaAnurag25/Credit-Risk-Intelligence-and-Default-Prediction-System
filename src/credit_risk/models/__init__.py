@@ -13,7 +13,10 @@ from credit_risk.models.explain import (
     top_feature_names,
 )
 from credit_risk.models.load import load_champion
+from credit_risk.models.preprocess import ModelMatrixPreprocessor
 from credit_risk.models.train import (
+    ModelMatrices,
+    build_model_matrices,
     compute_scale_pos_weight,
     prepare_model_matrix,
     run_training,
@@ -21,8 +24,11 @@ from credit_risk.models.train import (
 )
 
 __all__ = [
+    "ModelMatrices",
+    "ModelMatrixPreprocessor",
     "assign_decision",
     "assign_risk_band",
+    "build_model_matrices",
     "build_scorecard",
     "compute_scale_pos_weight",
     "evaluate",

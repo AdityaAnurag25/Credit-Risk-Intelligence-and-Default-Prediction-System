@@ -2,14 +2,14 @@ import argparse
 import logging
 
 import joblib
+import pandas as pd
 
 from credit_risk.config import settings
 from credit_risk.data import load_training_frame
-from credit_risk.features import build_features
 from credit_risk.models import (
+    build_model_matrices,
     global_importance,
     local_explanation,
-    prepare_model_matrix,
     save_shap_plots,
 )
 
@@ -53,9 +53,12 @@ def run(
     logger.info("Rebuilding features from %s", data_path)
     cutoffs = dict(settings.maturity_cutoffs) if apply_maturity_filter else None
     df = load_training_frame(data_path, cutoffs=cutoffs)
-    df = build_features(df)
 
-    X, _ = prepare_model_matrix(df, target_column=settings.target_column)
+    # Refits the loan-size edges and preprocessor on the train rows of the default
+    # time-based split; the fit is deterministic, so it reproduces the training-time
+    # encoding as long as the split matches the one used for training.
+    matrices = build_model_matrices(df)
+    X = pd.concat([matrices.X_train, matrices.X_val, matrices.X_test])
     X_sample = X.sample(n=min(sample_size, len(X)), random_state=settings.random_seed)
     logger.info("Sampled %d of %d rows for SHAP", len(X_sample), len(X))
 

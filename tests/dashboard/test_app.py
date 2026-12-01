@@ -32,6 +32,9 @@ def champion_env(tmp_path, monkeypatch):
         "feature_defaults_path",
         tmp_path / "outputs" / "models" / "feature_defaults.json",
     )
+    monkeypatch.setattr(
+        settings, "loan_size_bins_path", tmp_path / "outputs" / "models" / "loan_size_bins.json"
+    )
     monkeypatch.setattr(settings, "mlflow_tracking_uri", f"sqlite:///{tmp_path / 'mlflow.db'}")
     monkeypatch.setattr(settings, "mlflow_experiment_name", "test_dashboard_experiment")
     monkeypatch.setattr(settings, "mlflow_registered_model_name", "test_dashboard_model")

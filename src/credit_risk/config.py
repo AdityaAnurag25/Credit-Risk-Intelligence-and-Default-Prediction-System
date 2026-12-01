@@ -39,6 +39,7 @@ class Settings(BaseSettings):
 
     category_vocab_path: Path = project_root / "outputs" / "models" / "category_vocab.json"
     feature_defaults_path: Path = project_root / "outputs" / "models" / "feature_defaults.json"
+    loan_size_bins_path: Path = project_root / "outputs" / "models" / "loan_size_bins.json"
 
     decision_approve_below: float = 0.20
     decision_reject_above: float = 0.50

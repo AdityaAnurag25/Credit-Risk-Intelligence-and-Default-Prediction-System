@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import mlflow
@@ -20,6 +21,9 @@ def isolated_settings(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(
         settings, "feature_defaults_path", tmp_path / "outputs" / "models" / "feature_defaults.json"
+    )
+    monkeypatch.setattr(
+        settings, "loan_size_bins_path", tmp_path / "outputs" / "models" / "loan_size_bins.json"
     )
     monkeypatch.setattr(settings, "mlflow_tracking_uri", f"sqlite:///{tmp_path / 'mlflow.db'}")
     monkeypatch.setattr(settings, "mlflow_experiment_name", "test_run_training")
@@ -50,6 +54,9 @@ def test_run_training_without_maturity_filter(isolated_settings):
     assert params["maturity_filter_applied"] == "False"
     assert int(params["n_rows"]) == _resolved_rows()
     assert not any(key.startswith("maturity_cutoff_") for key in params)
+    edges = [float(params[f"loan_size_edge_{i}"]) for i in (1, 2, 3)]
+    assert edges == json.loads(settings.loan_size_bins_path.read_text())
+    assert params["n_dropped_all_missing"] == "0"
 
 
 def test_run_training_with_maturity_filter_logs_cutoffs_and_shrinks_rows(isolated_settings):

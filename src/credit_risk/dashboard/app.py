@@ -4,7 +4,12 @@ import pandas as pd
 import streamlit as st
 
 from credit_risk.api.decision import assign_decision
-from credit_risk.api.features import build_feature_row, load_category_vocab, load_feature_defaults
+from credit_risk.api.features import (
+    build_feature_row,
+    load_category_vocab,
+    load_feature_defaults,
+    load_loan_size_edges,
+)
 from credit_risk.api.risk_bands import assign_risk_band
 from credit_risk.api.schemas import LoanApplication
 from credit_risk.config import settings
@@ -48,13 +53,14 @@ def _load_metadata() -> dict:
 
 
 @st.cache_data
-def _load_vocab_and_defaults() -> tuple[dict[str, list[str]], dict[str, float]]:
+def _load_serving_encoders() -> tuple[dict[str, list[str]], dict[str, float], list[float]]:
     # Committed alongside champion.joblib in models/ (not the gitignored
     # outputs/models/ the local/Docker API workflow uses) so the encoding these
     # rely on survives a plain `git clone` with no training run or volume mount.
     vocab = load_category_vocab(settings.models_dir / "category_vocab.json")
     defaults = load_feature_defaults(settings.models_dir / "feature_defaults.json")
-    return vocab, defaults
+    edges = load_loan_size_edges(settings.models_dir / "loan_size_bins.json")
+    return vocab, defaults, edges
 
 
 def _render_sidebar(metadata: dict) -> None:
@@ -175,9 +181,11 @@ def format_reasons_for_display(
 
 def _render_result(model, application: LoanApplication) -> None:
     feature_names = list(model.feature_names_in_)
-    category_vocab, feature_defaults = _load_vocab_and_defaults()
+    category_vocab, feature_defaults, loan_size_edges = _load_serving_encoders()
 
-    row = build_feature_row(application, feature_names, category_vocab, feature_defaults)
+    row = build_feature_row(
+        application, feature_names, category_vocab, feature_defaults, loan_size_edges
+    )
     probability_default = float(model.predict_proba(row)[0, 1])
     risk_band = assign_risk_band(probability_default)
     decision = assign_decision(probability_default)

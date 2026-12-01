@@ -6,7 +6,12 @@ import mlflow
 from fastapi import FastAPI
 
 from credit_risk.api.decision import assign_decision
-from credit_risk.api.features import build_feature_row, load_category_vocab, load_feature_defaults
+from credit_risk.api.features import (
+    build_feature_row,
+    load_category_vocab,
+    load_feature_defaults,
+    load_loan_size_edges,
+)
 from credit_risk.api.risk_bands import assign_risk_band
 from credit_risk.api.schemas import LoanApplication, ScoreResponse, TopReason
 from credit_risk.config import settings
@@ -56,6 +61,7 @@ async def lifespan(app: FastAPI):
     model_state["feature_names"] = list(model.feature_names_in_)
     model_state["category_vocab"] = load_category_vocab()
     model_state["feature_defaults"] = load_feature_defaults()
+    model_state["loan_size_edges"] = load_loan_size_edges()
     model_state["model_version"] = _resolve_model_version()
     logger.info("Champion model loaded (version %s)", model_state["model_version"])
 
@@ -79,6 +85,7 @@ def score(application: LoanApplication) -> ScoreResponse:
         model_state["feature_names"],
         model_state["category_vocab"],
         model_state["feature_defaults"],
+        model_state["loan_size_edges"],
     )
 
     probability_default = float(model_state["model"].predict_proba(row)[0, 1])

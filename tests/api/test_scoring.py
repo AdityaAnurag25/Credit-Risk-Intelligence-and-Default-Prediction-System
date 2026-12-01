@@ -1,7 +1,13 @@
+from pathlib import Path
+
 import pytest
 from fastapi.testclient import TestClient
 
 from credit_risk.api.main import app
+from credit_risk.config import settings
+from credit_risk.models.train import run_training
+
+FIXTURE_PATH = Path(__file__).resolve().parents[1] / "fixtures" / "synthetic_lending.csv"
 
 VALID_APPLICATION = {
     "loan_amnt": 15000,
@@ -30,9 +36,30 @@ VALID_APPLICATION = {
 
 
 @pytest.fixture(scope="module")
-def client():
-    with TestClient(app) as test_client:
-        yield test_client
+def client(tmp_path_factory):
+    """Serve a tiny champion trained into an isolated models/outputs/MLflow store.
+
+    The app loads the serving encoders (vocabulary, defaults, loan size bins) that
+    this same run_training call writes, so the test never depends on a local
+    training run having produced compatible artifacts.
+    """
+    root = tmp_path_factory.mktemp("api_champion")
+    outputs_models = root / "outputs" / "models"
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setattr(settings, "models_dir", root / "models")
+        monkeypatch.setattr(settings, "outputs_dir", root / "outputs")
+        monkeypatch.setattr(settings, "category_vocab_path", outputs_models / "category_vocab.json")
+        monkeypatch.setattr(
+            settings, "feature_defaults_path", outputs_models / "feature_defaults.json"
+        )
+        monkeypatch.setattr(settings, "loan_size_bins_path", outputs_models / "loan_size_bins.json")
+        monkeypatch.setattr(settings, "mlflow_tracking_uri", f"sqlite:///{root / 'mlflow.db'}")
+        monkeypatch.setattr(settings, "mlflow_experiment_name", "test_api_experiment")
+        monkeypatch.setattr(settings, "mlflow_registered_model_name", "test_api_model")
+        run_training("xgboost", str(FIXTURE_PATH), apply_maturity_filter=False)
+
+        with TestClient(app) as test_client:
+            yield test_client
 
 
 def test_health_returns_ok_and_model_version(client):
@@ -67,6 +94,15 @@ def test_score_reports_submitted_values_in_top_reasons_where_covered(client):
     for feature, value in reasons_by_feature.items():
         if feature in VALID_APPLICATION:
             assert value == VALID_APPLICATION[feature]
+
+
+def test_score_accepts_missing_emp_length_and_zero_ratios(client):
+    application = {**VALID_APPLICATION, "emp_length": None, "dti": 0.0, "revol_util": 0.0}
+
+    response = client.post("/score", json=application)
+
+    assert response.status_code == 200
+    assert 0.0 <= response.json()["pd"] <= 1.0
 
 
 def test_score_rejects_malformed_request_with_422(client):

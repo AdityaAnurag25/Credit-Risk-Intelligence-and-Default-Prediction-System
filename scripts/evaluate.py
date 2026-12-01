@@ -5,9 +5,8 @@ import joblib
 
 from credit_risk.config import settings
 from credit_risk.data import load_training_frame
-from credit_risk.features import build_features
-from credit_risk.models import evaluate, prepare_model_matrix, top_feature_names
-from credit_risk.validation import per_vintage_auc, psi, time_based_split
+from credit_risk.models import build_model_matrices, evaluate, top_feature_names
+from credit_risk.validation import per_vintage_auc, psi
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger(__name__)
@@ -53,15 +52,15 @@ def run(
     logger.info("Rebuilding the time-based holdout split from %s", data_path)
     cutoffs = dict(settings.maturity_cutoffs) if apply_maturity_filter else None
     df = load_training_frame(data_path, cutoffs=cutoffs)
-    df = build_features(df)
 
     # Reproduces the split rather than persisting one, so this only lines up with the model's
     # actual training split if --train-frac/--val-frac and the maturity filter (on unless
     # --no-maturity-filter) match what was used for training. There's
     # no split ID stored alongside the saved model to verify this against.
-    split = time_based_split(
-        df, date_column=settings.issue_date_column, train_frac=train_frac, val_frac=val_frac
-    )
+    # The loan-size edges and preprocessor are refitted on the train rows here; the fit is
+    # deterministic, so on the same data and split it reproduces the training-time encoding.
+    matrices = build_model_matrices(df, train_frac=train_frac, val_frac=val_frac)
+    split = matrices.split
     logger.info(
         "Vintage boundaries — train: %s to %s | val: %s to %s | test: %s to %s",
         split.train_start.date(),
@@ -72,15 +71,14 @@ def run(
         split.test_end.date(),
     )
 
-    X, y = prepare_model_matrix(df, target_column=settings.target_column)
-    X_train = X.loc[split.train_index]
-    X_test, y_test = X.loc[split.test_index], y.loc[split.test_index]
+    X_train = matrices.X_train
+    X_test, y_test = matrices.X_test, matrices.y_test
 
     logger.info("Evaluating on %d holdout rows", len(X_test))
     metrics = evaluate(model, X_test, y_test)
     logger.info("Metrics: %s", metrics)
 
-    test_dates = df.loc[split.test_index, settings.issue_date_column]
+    test_dates = matrices.test_dates
     y_prob = model.predict_proba(X_test)[:, 1]
     vintage_auc = per_vintage_auc(test_dates, y_test, y_prob)
     logger.info("Per-vintage AUC (test set):\n%s", vintage_auc.to_string())
