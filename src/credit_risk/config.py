@@ -1,7 +1,7 @@
 from datetime import datetime
 from pathlib import Path
 
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -41,8 +41,16 @@ class Settings(BaseSettings):
     feature_defaults_path: Path = project_root / "outputs" / "models" / "feature_defaults.json"
     loan_size_bins_path: Path = project_root / "outputs" / "models" / "loan_size_bins.json"
 
+    # Lending decision cut-offs on the calibrated PD: approve below the first, reject at
+    # or above the second, manual review in between. Chosen on the validation split in
+    # notebook 06; the reject segment's realised default rate is about 40%.
     decision_approve_below: float = 0.20
-    decision_reject_above: float = 0.50
+    decision_reject_above: float = 0.35
+
+    # Interior edges of the five risk bands (labels in credit_risk.policy), left-closed:
+    # [0, 0.07) Very Low, [0.07, 0.10) Low, [0.10, 0.15) Medium, [0.15, 0.22) High,
+    # [0.22, 1] Very High. Rounded validation PD quintiles, notebook 06.
+    risk_band_edges: tuple[float, ...] = (0.07, 0.10, 0.15, 0.22)
 
     reference_data_path: Path = project_root / "outputs" / "reference_data.parquet"
     current_data_path: Path = project_root / "outputs" / "current_data.parquet"
@@ -59,6 +67,26 @@ class Settings(BaseSettings):
                     f"maturity cutoff for {term!r} must be a 'YYYY-MM' month, got {month!r}"
                 ) from exc
         return value
+
+    @field_validator("risk_band_edges")
+    @classmethod
+    def _validate_risk_band_edges(cls, value: tuple[float, ...]) -> tuple[float, ...]:
+        if len(value) != 4:
+            raise ValueError(f"risk_band_edges needs 4 edges for 5 bands, got {len(value)}")
+        if not all(0 < edge < 1 for edge in value):
+            raise ValueError(f"risk_band_edges must lie strictly between 0 and 1, got {value}")
+        if any(b <= a for a, b in zip(value, value[1:], strict=False)):
+            raise ValueError(f"risk_band_edges must be strictly increasing, got {value}")
+        return value
+
+    @model_validator(mode="after")
+    def _validate_decision_thresholds(self) -> "Settings":
+        if not 0 <= self.decision_approve_below <= self.decision_reject_above <= 1:
+            raise ValueError(
+                "decision thresholds must satisfy 0 <= approve_below <= reject_above <= 1, got "
+                f"{self.decision_approve_below} and {self.decision_reject_above}"
+            )
+        return self
 
 
 settings = Settings()

@@ -4,6 +4,7 @@ import pytest
 from sklearn.metrics import f1_score
 
 from credit_risk.api.risk_bands import assign_risk_band as api_assign_risk_band
+from credit_risk.config import settings
 from credit_risk.models import (
     approve_threshold_for_rate,
     assign_bands,
@@ -14,7 +15,6 @@ from credit_risk.models import (
     quantile_band_edges,
     reject_threshold_for_default_rate,
 )
-from credit_risk.models.decision import RISK_BAND_BINS
 
 API_LABELS = ["Very Low", "Low", "Medium", "High", "Very High"]
 
@@ -97,9 +97,9 @@ def test_policy_options_table_agrees_with_decision_summary(scored):
         policy_options_table(pd_, actual, {"bad": (0.6, 0.5)})
 
 
-@pytest.mark.parametrize("value", [0.0, 0.1, 0.2, 0.39999, 0.4, 0.6, 0.8, 0.95, 1.0])
+@pytest.mark.parametrize("value", [0.0, 0.05, 0.07, 0.0999, 0.1, 0.15, 0.22, 0.5, 1.0])
 def test_assign_bands_matches_the_serving_api(value):
-    edges = RISK_BAND_BINS[1:-1]
+    edges = settings.risk_band_edges
 
     band = assign_bands(pd.Series([value]), edges, API_LABELS).iloc[0]
 

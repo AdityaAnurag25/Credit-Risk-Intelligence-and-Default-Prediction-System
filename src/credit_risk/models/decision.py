@@ -4,20 +4,40 @@ import numpy as np
 import pandas as pd
 from sklearn.metrics import f1_score, precision_recall_curve, precision_score, recall_score
 
-RISK_BAND_BINS: list[float] = [0, 0.2, 0.4, 0.6, 0.8, 1]
-RISK_BAND_LABELS: list[str] = [
-    "Very Low Risk",
-    "Low Risk",
-    "Medium Risk",
-    "High Risk",
-    "Very High Risk",
+from credit_risk.policy import DECISION_ORDER, RISK_BAND_LABELS, assign_bands, assign_decisions
+
+__all__ = [
+    "DECISION_ORDER",
+    "RISK_BAND_LABELS",
+    "approve_threshold_for_rate",
+    "assign_bands",
+    "assign_decision",
+    "assign_risk_band",
+    "band_summary",
+    "build_scorecard",
+    "decision_summary",
+    "max_f1_threshold",
+    "policy_options_table",
+    "quantile_band_edges",
+    "reject_threshold_for_default_rate",
+    "sweep_thresholds",
 ]
 
 DEFAULT_THRESHOLDS = np.arange(0.1, 1.0, 0.05)
 
 
 def assign_risk_band(probability_default: pd.Series) -> pd.Series:
-    return pd.cut(probability_default, bins=RISK_BAND_BINS, labels=RISK_BAND_LABELS)
+    """Risk band of each PD under the active policy (`settings.risk_band_edges`).
+
+    Batch form of the serving API's band; see `credit_risk.policy.assign_bands`.
+
+    Args:
+        probability_default: Predicted probability of default.
+
+    Returns:
+        An ordered categorical Series of band labels, aligned with the input.
+    """
+    return assign_bands(probability_default)
 
 
 def sweep_thresholds(y_true: pd.Series, y_prob: pd.Series, thresholds=None) -> pd.DataFrame:
@@ -40,27 +60,40 @@ def sweep_thresholds(y_true: pd.Series, y_prob: pd.Series, thresholds=None) -> p
 
 def assign_decision(
     probability_default: pd.Series,
-    approve_below: float = 0.20,
-    reject_above: float = 0.50,
+    approve_below: float | None = None,
+    reject_above: float | None = None,
 ) -> pd.Series:
-    conditions = [probability_default < approve_below, probability_default >= reject_above]
-    choices = ["Approve", "Reject"]
-    return pd.Series(
-        np.select(conditions, choices, default="Manual Review"),
-        index=probability_default.index,
-        name="decision",
-    )
+    """Lending decision of each PD; batch form of the serving API's decision.
+
+    Args:
+        probability_default: Predicted probability of default.
+        approve_below: PDs below this are approved. Defaults to
+            `settings.decision_approve_below`.
+        reject_above: PDs at or above this are rejected. Defaults to
+            `settings.decision_reject_above`.
+
+    Returns:
+        "Approve", "Manual Review" or "Reject" per PD, aligned with the input.
+    """
+    return assign_decisions(probability_default, approve_below, reject_above)
 
 
 def build_scorecard(y_true: pd.Series, y_prob: pd.Series) -> pd.DataFrame:
+    """Per-loan risk score, band and decision under the active policy.
+
+    Args:
+        y_true: Realised outcome (1 = default).
+        y_prob: Predicted (calibrated) probability of default.
+
+    Returns:
+        `risk_score` (`(1 - PD) * 1000`), `probability_default`, `risk_band`,
+        `decision` and `actual` per loan.
+    """
     scorecard = pd.DataFrame({"probability_default": y_prob, "actual": y_true})
     scorecard["risk_score"] = ((1 - scorecard["probability_default"]) * 1000).astype(int)
     scorecard["risk_band"] = assign_risk_band(scorecard["probability_default"])
     scorecard["decision"] = assign_decision(scorecard["probability_default"])
     return scorecard[["risk_score", "probability_default", "risk_band", "decision", "actual"]]
-
-
-DECISION_ORDER: tuple[str, ...] = ("Approve", "Manual Review", "Reject")
 
 
 def max_f1_threshold(y_true: pd.Series, y_prob: pd.Series) -> dict[str, float]:
@@ -98,16 +131,18 @@ def max_f1_threshold(y_true: pd.Series, y_prob: pd.Series) -> dict[str, float]:
 def decision_summary(
     probability_default: pd.Series,
     actual: pd.Series,
-    approve_below: float = 0.20,
-    reject_above: float = 0.50,
+    approve_below: float | None = None,
+    reject_above: float | None = None,
 ) -> pd.DataFrame:
     """Share, realised default rate and mean PD of each decision tier.
 
     Args:
         probability_default: Predicted (calibrated) probability of default.
         actual: Realised outcome (1 = default), aligned with `probability_default`.
-        approve_below: PDs below this are approved.
+        approve_below: PDs below this are approved. Defaults to
+            `settings.decision_approve_below`.
         reject_above: PDs at or above this are rejected; the rest go to manual review.
+            Defaults to `settings.decision_reject_above`.
 
     Returns:
         One row per decision in `DECISION_ORDER` (tiers with no loans have `n` = 0),
@@ -223,38 +258,6 @@ def policy_options_table(
     return pd.DataFrame(rows).set_index("option")
 
 
-def assign_bands(
-    probability_default: pd.Series, edges: Sequence[float], labels: Sequence[str]
-) -> pd.Series:
-    """Assign bands with left-closed intervals, as the serving API does.
-
-    With edges `[e1, e2, ...]` the bands are `[0, e1)`, `[e1, e2)`, ..., `[e_last, 1]`.
-    Unlike `assign_risk_band` (which uses `pd.cut`'s right-closed intervals), a PD
-    of exactly 0 or exactly on an edge gets the same band the API gives it.
-
-    Args:
-        probability_default: Predicted probability of default.
-        edges: Strictly increasing interior cut points, one fewer than `labels`.
-        labels: Band names, lowest risk first.
-
-    Returns:
-        An ordered categorical Series of band labels, aligned with the input.
-    """
-    edges = np.asarray(edges, dtype=float)
-    if len(edges) != len(labels) - 1:
-        raise ValueError(f"expected {len(labels) - 1} edges for {len(labels)} labels")
-    if np.any(np.diff(edges) <= 0):
-        raise ValueError(f"edges must be strictly increasing, got {edges.tolist()}")
-    values = np.asarray(probability_default, dtype=float)
-    codes = np.searchsorted(edges, values, side="right")
-    index = probability_default.index if isinstance(probability_default, pd.Series) else None
-    return pd.Series(
-        pd.Categorical.from_codes(codes, categories=list(labels), ordered=True),
-        index=index,
-        name="risk_band",
-    )
-
-
 def quantile_band_edges(
     probability_default: pd.Series, quantiles: Sequence[float] = (0.2, 0.4, 0.6, 0.8)
 ) -> list[float]:
@@ -279,15 +282,16 @@ def quantile_band_edges(
 def band_summary(
     probability_default: pd.Series,
     actual: pd.Series,
-    edges: Sequence[float],
-    labels: Sequence[str],
+    edges: Sequence[float] | None = None,
+    labels: Sequence[str] = RISK_BAND_LABELS,
 ) -> pd.DataFrame:
     """Share, realised default rate and PD range of each band.
 
     Args:
         probability_default: Predicted probability of default.
         actual: Realised outcome (1 = default).
-        edges: Interior band edges, see `assign_bands`.
+        edges: Interior band edges, see `credit_risk.policy.assign_bands`. Defaults
+            to `settings.risk_band_edges`.
         labels: Band names, lowest risk first.
 
     Returns:

@@ -12,7 +12,9 @@ from pathlib import Path
 import joblib
 import pandas as pd
 import pytest
+import sklearn
 import streamlit as st
+import xgboost
 from streamlit.testing.v1 import AppTest
 
 from credit_risk.api.decision import assign_decision
@@ -22,11 +24,13 @@ from credit_risk.api.features import (
     load_feature_defaults,
     load_loan_size_edges,
 )
-from credit_risk.api.risk_bands import RISK_BAND_LABELS, RISK_BAND_THRESHOLDS, assign_risk_band
+from credit_risk.api.risk_bands import assign_risk_band
 from credit_risk.api.schemas import LoanApplication
 from credit_risk.config import settings
 from credit_risk.data.leakage import LEAKY_COLUMNS
 from credit_risk.features import build_features
+from credit_risk.models.decision import assign_decision as batch_assign_decision
+from credit_risk.models.decision import assign_risk_band as batch_assign_risk_band
 from credit_risk.models.preprocess import DROP_COLUMNS, UNKNOWN_CATEGORY
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -117,6 +121,20 @@ def test_model_columns_match_the_metadata(champion, metadata):
     assert list(champion.feature_names_in_) == metadata["feature_names"]
 
 
+def test_metadata_policy_matches_settings(metadata):
+    assert metadata["decision_thresholds"] == {
+        "approve_below": settings.decision_approve_below,
+        "reject_above": settings.decision_reject_above,
+    }
+    assert metadata["risk_band_edges"] == list(settings.risk_band_edges)
+
+
+def test_metadata_environment_matches_installed_libraries(metadata):
+    environment = metadata["environment"]
+    assert environment["xgboost"] == xgboost.__version__
+    assert environment["scikit-learn"] == sklearn.__version__
+
+
 def test_metadata_records_maturity_cutoffs_and_thresholds(metadata):
     assert metadata["maturity_cutoffs"] == dict(settings.maturity_cutoffs)
     assert metadata["decision_thresholds"] == {
@@ -184,24 +202,12 @@ def test_runbook_application_scores_end_to_end(champion, vocab, defaults, loan_s
     assert row.notna().all().all()
     assert 0 < probability_default < 1
 
+    # The serving path and the batch path give the same band and decision.
     band = assign_risk_band(probability_default)
-    expected_band = next(
-        (
-            label
-            for threshold, label in zip(RISK_BAND_THRESHOLDS, RISK_BAND_LABELS, strict=False)
-            if probability_default < threshold
-        ),
-        RISK_BAND_LABELS[-1],
-    )
-    assert band == expected_band
-
     decision = assign_decision(probability_default)
-    if probability_default < settings.decision_approve_below:
-        assert decision == "Approve"
-    elif probability_default >= settings.decision_reject_above:
-        assert decision == "Reject"
-    else:
-        assert decision == "Manual Review"
+    batch = pd.Series([probability_default])
+    assert band == batch_assign_risk_band(batch).iloc[0]
+    assert decision == batch_assign_decision(batch).iloc[0]
 
 
 def test_dashboard_scores_the_default_form_with_committed_artifacts():

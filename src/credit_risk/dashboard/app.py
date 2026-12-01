@@ -82,8 +82,12 @@ def _render_sidebar(metadata: dict) -> None:
     if thresholds:
         st.sidebar.caption(
             f"Approve below {thresholds.get('approve_below')}, "
-            f"reject above {thresholds.get('reject_above')}"
+            f"reject at or above {thresholds.get('reject_above')}"
         )
+
+    band_edges = metadata.get("risk_band_edges")
+    if band_edges:
+        st.sidebar.caption("Risk band edges (PD): " + " / ".join(f"{e:.2f}" for e in band_edges))
 
 
 def _application_form() -> LoanApplication | None:

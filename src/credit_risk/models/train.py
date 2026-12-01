@@ -1,6 +1,7 @@
 import contextlib
 import json
 import logging
+import platform
 import shutil
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -12,6 +13,8 @@ import mlflow
 import mlflow.sklearn
 import numpy as np
 import pandas as pd
+import sklearn
+import xgboost
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import brier_score_loss
@@ -29,6 +32,22 @@ from credit_risk.models.preprocess import DROP_COLUMNS, ModelMatrixPreprocessor
 from credit_risk.validation import TimeBasedSplit, per_vintage_auc, psi, time_based_split
 
 logger = logging.getLogger(__name__)
+
+
+def training_environment() -> dict[str, str]:
+    """Versions of Python and the libraries a pickled champion depends on.
+
+    Returns:
+        `python`, `scikit-learn`, `xgboost`, `numpy` and `pandas` versions.
+    """
+    return {
+        "python": platform.python_version(),
+        "scikit-learn": sklearn.__version__,
+        "xgboost": xgboost.__version__,
+        "numpy": np.__version__,
+        "pandas": pd.__version__,
+    }
+
 
 TOP_N_FEATURES_FOR_PSI = 5
 SHAP_SAMPLE_SIZE = 1000
@@ -202,6 +221,9 @@ def export_champion_artifact(
         maturity_cutoffs: Per-term last issue month the model was trained on, if
             the maturity filter was applied. Recorded in the metadata when given.
 
+    The metadata also records the active decision thresholds and risk band edges, and
+    the library versions of the environment the model is pickled in.
+
     Returns:
         Path to the written `champion.joblib` file.
     """
@@ -222,6 +244,8 @@ def export_champion_artifact(
             "approve_below": settings.decision_approve_below,
             "reject_above": settings.decision_reject_above,
         },
+        "risk_band_edges": list(settings.risk_band_edges),
+        "environment": training_environment(),
     }
     if maturity_cutoffs is not None:
         metadata["maturity_cutoffs"] = dict(maturity_cutoffs)
