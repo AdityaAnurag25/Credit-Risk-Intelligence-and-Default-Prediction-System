@@ -126,3 +126,19 @@ def test_score_rejects_missing_required_field_with_422(client):
     response = client.post("/score", json=malformed)
 
     assert response.status_code == 422
+
+
+def test_score_rejects_joint_application_with_422(client):
+    joint = {**VALID_APPLICATION, "application_type": "Joint App"}
+
+    response = client.post("/score", json=joint)
+
+    assert response.status_code == 422
+    assert any(error["loc"][-1] == "application_type" for error in response.json()["detail"])
+
+
+def test_score_accepts_dti_above_the_top_bucket(client):
+    response = client.post("/score", json={**VALID_APPLICATION, "dti": 150.0})
+
+    assert response.status_code == 200
+    assert 0.0 <= response.json()["pd"] <= 1.0

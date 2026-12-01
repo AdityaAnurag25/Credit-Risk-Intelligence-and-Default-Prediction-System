@@ -44,7 +44,8 @@ def test_fit_learns_numeric_medians_from_train_rows(fitted):
 
 
 def test_fit_learns_sorted_classes_with_unknown_for_missing(fitted):
-    assert fitted.classes_["grade"] == ["A", "B", "C"]
+    # "unknown" is always in the vocabulary, even though no grade was missing.
+    assert fitted.classes_["grade"] == ["A", "B", "C", UNKNOWN_CATEGORY]
     assert fitted.classes_["emp_length"] == ["1 year", "2 years", UNKNOWN_CATEGORY]
     assert fitted.classes_["bucket"] == ["high", "low", UNKNOWN_CATEGORY]
 
@@ -95,13 +96,79 @@ def test_transform_maps_unseen_categories_to_minus_one(fitted, train_df):
     assert list(X["grade"]) == [-1, 0, 1, -1, 2]
 
 
-def test_missing_value_without_unknown_class_maps_to_minus_one(fitted, train_df):
+def test_missing_value_maps_to_unknown_even_if_train_never_missed(fitted, train_df):
     other = train_df.copy()
     other["grade"] = [np.nan, "nan", "A", "A", "A"]
 
     X, _ = fitted.transform(other)
 
-    assert list(X["grade"][:2]) == [-1, -1]
+    unknown_code = fitted.classes_["grade"].index(UNKNOWN_CATEGORY)
+    assert list(X["grade"][:2]) == [unknown_code, unknown_code]
+
+
+def test_every_categorical_vocabulary_contains_unknown_in_sorted_order(fitted):
+    for column, classes in fitted.classes_.items():
+        assert UNKNOWN_CATEGORY in classes, column
+        assert classes == sorted(classes), column
+
+
+def test_out_of_bin_bucket_value_encodes_as_unknown_not_minus_one(fitted, train_df):
+    # A pd.cut bucket with a value outside every bin comes out as NaN.
+    other = train_df.copy()
+    other["bucket"] = pd.Categorical([None] * 5, categories=["low", "high"])
+
+    X, _ = fitted.transform(other)
+
+    assert (X["bucket"] == fitted.classes_["bucket"].index(UNKNOWN_CATEGORY)).all()
+
+
+@pytest.fixture
+def constant_df() -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "varying": [1.0, 2.0, 3.0, 4.0],
+            "const_num": [7.0, 7.0, 7.0, 7.0],
+            "const_num_with_missing": [7.0, np.nan, np.inf, 7.0],
+            "const_text": ["Individual"] * 4,
+            "const_bucket": pd.Categorical(["low"] * 4),
+            "text_with_missing": ["x", "nan", "x", np.nan],
+            TARGET: [0, 1, 0, 1],
+        }
+    )
+
+
+def test_constant_train_columns_are_dropped_and_reported(constant_df):
+    fitted = ModelMatrixPreprocessor().fit(constant_df, TARGET)
+
+    assert fitted.dropped_constant_ == [
+        "const_num",
+        "const_num_with_missing",
+        "const_text",
+        "const_bucket",
+    ]
+    assert fitted.dropped_all_missing_ == []
+    # A single string plus missing values is two distinct values after missing
+    # handling ("x" and "unknown"), so it carries information and is kept.
+    assert fitted.feature_names_ == ["varying", "text_with_missing"]
+    X, _ = fitted.transform(constant_df)
+    assert list(X.columns) == ["varying", "text_with_missing"]
+
+
+def test_constant_and_all_missing_drops_are_logged(constant_df, caplog):
+    with caplog.at_level("INFO", logger="credit_risk.models.preprocess"):
+        ModelMatrixPreprocessor().fit(constant_df, TARGET)
+
+    assert "Dropped 4 columns constant in train" in caplog.text
+    assert "Dropped 0 columns with no non-missing value in train" in caplog.text
+
+
+def test_column_constant_in_train_is_dropped_even_if_it_varies_later(constant_df):
+    fitted = ModelMatrixPreprocessor().fit(constant_df, TARGET)
+    later = constant_df.assign(const_text=["Joint App"] * 4)
+
+    X, _ = fitted.transform(later)
+
+    assert "const_text" not in X.columns
 
 
 def test_non_numeric_junk_in_numeric_column_becomes_median(fitted, train_df):
@@ -148,6 +215,24 @@ def test_round_trip_through_json_preserves_state_and_output(fitted, train_df):
 
     assert restored.to_dict() == fitted.to_dict()
     pd.testing.assert_frame_equal(restored.transform(train_df)[0], fitted.transform(train_df)[0])
+
+
+def test_round_trip_preserves_constant_drops(constant_df):
+    fitted = ModelMatrixPreprocessor().fit(constant_df, TARGET)
+
+    restored = ModelMatrixPreprocessor.from_dict(json.loads(json.dumps(fitted.to_dict())))
+
+    assert restored.dropped_constant_ == fitted.dropped_constant_
+    assert restored.to_dict() == fitted.to_dict()
+
+
+def test_from_dict_accepts_state_without_constant_drops(fitted):
+    state = fitted.to_dict()
+    del state["dropped_constant"]
+
+    restored = ModelMatrixPreprocessor.from_dict(state)
+
+    assert restored.dropped_constant_ == []
 
 
 def test_encode_categories_matches_transform(fitted, train_df):

@@ -40,7 +40,13 @@ class LoanApplication(BaseModel):
     revol_util: float = Field(ge=0, le=150, description="Revolving line utilization rate (%).")
     total_acc: int = Field(ge=0, description="Total number of credit lines.")
     initial_list_status: str = Field(description='"w" (whole) or "f" (fractional).')
-    application_type: str = Field(description='"Individual" or "Joint App".')
+    # Individual only: the training vintages contain no joint applications (they
+    # first appear in the test period), so the model has nothing to score them with
+    # and application_type is dropped as a constant column. A "Joint App" request is
+    # rejected with 422 rather than scored as if it were an individual one.
+    application_type: Literal["Individual"] = Field(
+        description='Application type; only "Individual" is supported.'
+    )
 
 
 class TopReason(BaseModel):

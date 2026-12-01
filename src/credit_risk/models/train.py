@@ -344,7 +344,13 @@ def write_serving_encoders(
     Returns:
         The written paths, keyed by file name.
     """
-    missing_api_fields = [f for f in API_CATEGORICAL_FIELDS if f not in preprocessor.classes_]
+    # A field dropped because it was constant in train (e.g. application_type, when
+    # every training loan is an individual application) needs no vocabulary: the
+    # model never sees it.
+    dropped = set(preprocessor.dropped_constant_) | set(preprocessor.dropped_all_missing_)
+    missing_api_fields = [
+        f for f in API_CATEGORICAL_FIELDS if f not in preprocessor.classes_ and f not in dropped
+    ]
     if missing_api_fields:
         logger.warning(
             "API categorical fields without a training vocabulary: %s", missing_api_fields
@@ -451,6 +457,7 @@ def run_training(
                 "test_end": str(split.test_end.date()),
                 "n_rows": matrices.n_rows,
                 "n_dropped_all_missing": len(preprocessor.dropped_all_missing_),
+                "n_dropped_constant": len(preprocessor.dropped_constant_),
                 **{
                     f"loan_size_edge_{position}": edge
                     for position, edge in enumerate(matrices.loan_size_edges, start=1)
@@ -469,6 +476,7 @@ def run_training(
         mlflow.log_dict(
             {
                 "dropped_all_missing": preprocessor.dropped_all_missing_,
+                "dropped_constant": preprocessor.dropped_constant_,
                 "loan_size_edges": matrices.loan_size_edges,
             },
             "preprocessing_summary.json",

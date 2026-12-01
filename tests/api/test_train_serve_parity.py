@@ -15,6 +15,7 @@ import pytest
 from credit_risk.api.features import build_feature_row
 from credit_risk.api.schemas import LoanApplication
 from credit_risk.data import load_training_frame
+from credit_risk.models.preprocess import UNKNOWN_CATEGORY
 from credit_risk.models.train import build_model_matrices
 
 FIXTURE_PATH = Path(__file__).resolve().parents[1] / "fixtures" / "synthetic_lending.csv"
@@ -50,6 +51,9 @@ def _raw_records() -> pd.DataFrame:
     df["total_acc"] = df["open_acc"] + rng.integers(0, 20, n)
     df["mths_since_last_delinq"] = np.where(rng.random(n) < 0.5, np.nan, rng.integers(1, 80, n))
     df["mths_since_last_record"] = np.where(rng.random(n) < 0.8, np.nan, rng.integers(1, 120, n))
+    # The API accepts individual applications only, as in the real training data,
+    # where application_type is therefore constant and dropped from the model.
+    df["application_type"] = "Individual"
 
     template = df.iloc[0].to_dict() | {"issue_d": "Jun-2016", "loan_status": "Fully Paid"}
     constructed: list[dict] = [
@@ -110,7 +114,7 @@ def _mismatches(trained: pd.DataFrame, served: pd.DataFrame) -> dict[str, int]:
 
 
 @pytest.fixture(scope="module")
-def parity_frames(tmp_path_factory) -> tuple[pd.DataFrame, pd.DataFrame]:
+def parity_frames(tmp_path_factory) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
     raw = _raw_records()
     path = tmp_path_factory.mktemp("parity") / "loans.csv"
     raw.to_csv(path, index=False)
@@ -119,17 +123,35 @@ def parity_frames(tmp_path_factory) -> tuple[pd.DataFrame, pd.DataFrame]:
     raw = raw.loc[df.index]
     trained, artifacts = _training_path(df)
     served = _serving_path(raw, artifacts)
-    return trained.loc[served.index], served
+    return trained.loc[served.index], served, artifacts
 
 
 def test_every_application_column_is_in_the_model_matrix(parity_frames):
-    trained, _ = parity_frames
-    expected = set(COMPARED_COLUMNS) - {"earliest_cr_line"}
+    trained, _, _ = parity_frames
+    # earliest_cr_line is a raw date (replaced by credit_history_years);
+    # application_type is constant in train, so it is dropped as uninformative.
+    expected = set(COMPARED_COLUMNS) - {"earliest_cr_line", "application_type"}
     assert expected <= set(trained.columns)
+    assert "application_type" not in trained.columns
+
+
+def test_out_of_bin_dti_serves_as_unknown_code_not_minus_one(parity_frames):
+    _, _, artifacts = parity_frames
+    vocab = artifacts["category_vocab"]
+    template = _raw_records().iloc[0]
+    fields = {
+        name: (None if pd.isna(template[name]) else template[name]) for name in APPLICATION_FIELDS
+    }
+    application = LoanApplication(**(fields | {"dti": 150.0}))
+
+    row = build_feature_row(application, as_of=datetime(2016, 6, 1), **artifacts)
+
+    assert row.at[0, "dti_bucket"] == vocab["dti_bucket"].index(UNKNOWN_CATEGORY)
+    assert row.at[0, "dti_bucket"] != -1
 
 
 def test_unseen_category_encodes_as_minus_one_in_both_paths(parity_frames):
-    trained, served = parity_frames
+    trained, served, _ = parity_frames
     unseen = trained.index[-1]
 
     assert trained.at[unseen, "purpose"] == -1
@@ -137,7 +159,7 @@ def test_unseen_category_encodes_as_minus_one_in_both_paths(parity_frames):
 
 
 def test_serving_encodes_exactly_like_training(parity_frames):
-    trained, served = parity_frames
+    trained, served, _ = parity_frames
 
     mismatches = _mismatches(trained, served)
 

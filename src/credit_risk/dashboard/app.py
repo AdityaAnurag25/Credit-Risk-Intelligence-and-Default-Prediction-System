@@ -25,7 +25,9 @@ EMP_LENGTH_OPTIONS = ["< 1 year", *[f"{n} years" for n in range(1, 10)], "10+ ye
 HOME_OWNERSHIP_OPTIONS = ["RENT", "MORTGAGE", "OWN", "OTHER"]
 VERIFICATION_OPTIONS = ["Verified", "Source Verified", "Not Verified"]
 INITIAL_LIST_STATUS_OPTIONS = ["w", "f"]
-APPLICATION_TYPE_OPTIONS = ["Individual", "Joint App"]
+# Joint applications are absent from the training vintages, so the model and the
+# API (see LoanApplication.application_type) only support individual ones.
+APPLICATION_TYPE_OPTIONS = ["Individual"]
 
 
 def _unwrap_tree_estimator(calibrated_model):

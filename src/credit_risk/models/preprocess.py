@@ -103,9 +103,10 @@ def to_numeric_feature(series: pd.Series) -> pd.Series:
 def encode_categories(series: pd.Series, classes: Sequence[str]) -> np.ndarray:
     """Encode a categorical column as positions in the training vocabulary.
 
-    Missing values become `UNKNOWN_CATEGORY` first, so they get the "unknown" code
-    when training saw missing values and -1 otherwise. Values absent from `classes`
-    (unseen in training) encode as -1.
+    Missing values (including bucket values that fell outside every bin, e.g. a
+    debt-to-income ratio above 100) become `UNKNOWN_CATEGORY` first and so get the
+    "unknown" code, which every fitted vocabulary contains. Values absent from
+    `classes` (strings unseen in training) encode as -1.
 
     Args:
         series: One categorical feature column, raw or already normalised.
@@ -141,9 +142,15 @@ class ModelMatrixPreprocessor:
         numeric_cols_: Columns filled with their training median.
         categorical_cols_: Columns encoded as positions in `classes_`.
         medians_: Training median of each numeric column.
-        classes_: Sorted training vocabulary of each categorical column.
+        classes_: Sorted training vocabulary of each categorical column. Always
+            contains `UNKNOWN_CATEGORY`, so a missing value at serving time has a
+            slot even when every training row was populated.
         dropped_all_missing_: Columns with no non-missing training value, which are
             left out of the model matrix since nothing can be learned from them.
+        dropped_constant_: Columns holding a single value across the training rows
+            once missing values are filled (for a numeric column: exactly one
+            distinct non-missing value, since its missing rows are filled with that
+            same value as the median), also left out of the model matrix.
     """
 
     def __init__(self, drop_columns: Sequence[str] = DROP_COLUMNS) -> None:
@@ -155,6 +162,7 @@ class ModelMatrixPreprocessor:
         self.medians_: dict[str, float] = {}
         self.classes_: dict[str, list[str]] = {}
         self.dropped_all_missing_: list[str] = []
+        self.dropped_constant_: list[str] = []
 
     def fit(self, df_train: pd.DataFrame, target_column: str) -> "ModelMatrixPreprocessor":
         """Learn medians, vocabularies and the feature set from training rows only.
@@ -168,7 +176,8 @@ class ModelMatrixPreprocessor:
         """
         self.target_column = target_column
         self.feature_names_, self.numeric_cols_, self.categorical_cols_ = [], [], []
-        self.medians_, self.classes_, self.dropped_all_missing_ = {}, {}, []
+        self.medians_, self.classes_ = {}, {}
+        self.dropped_all_missing_, self.dropped_constant_ = [], []
 
         skipped = set(self.drop_columns) | {target_column}
         for column in df_train.columns:
@@ -179,21 +188,34 @@ class ModelMatrixPreprocessor:
                 self.dropped_all_missing_.append(column)
                 continue
 
-            self.feature_names_.append(column)
             if _is_numeric_column(values):
+                numeric = to_numeric_feature(values)
+                if numeric.nunique(dropna=True) <= 1:
+                    self.dropped_constant_.append(column)
+                    continue
+                self.feature_names_.append(column)
                 self.numeric_cols_.append(column)
-                self.medians_[column] = float(to_numeric_feature(values).median())
+                self.medians_[column] = float(numeric.median())
             else:
-                self.categorical_cols_.append(column)
                 filled = values.where(values.isna(), values.astype(str)).fillna(UNKNOWN_CATEGORY)
-                self.classes_[column] = sorted(filled.unique().tolist())
+                observed = set(filled.unique().tolist())
+                if len(observed) <= 1:
+                    self.dropped_constant_.append(column)
+                    continue
+                self.feature_names_.append(column)
+                self.categorical_cols_.append(column)
+                self.classes_[column] = sorted(observed | {UNKNOWN_CATEGORY})
 
-        if self.dropped_all_missing_:
-            logger.info(
-                "Dropped %d columns with no non-missing value in train: %s",
-                len(self.dropped_all_missing_),
-                self.dropped_all_missing_,
-            )
+        logger.info(
+            "Dropped %d columns with no non-missing value in train: %s",
+            len(self.dropped_all_missing_),
+            self.dropped_all_missing_,
+        )
+        logger.info(
+            "Dropped %d columns constant in train: %s",
+            len(self.dropped_constant_),
+            self.dropped_constant_,
+        )
         logger.info(
             "Preprocessor fitted on %d rows: %d numeric and %d categorical features",
             len(df_train),
@@ -246,6 +268,7 @@ class ModelMatrixPreprocessor:
             "medians": dict(self.medians_),
             "classes": {column: list(values) for column, values in self.classes_.items()},
             "dropped_all_missing": list(self.dropped_all_missing_),
+            "dropped_constant": list(self.dropped_constant_),
         }
 
     @classmethod
@@ -259,4 +282,6 @@ class ModelMatrixPreprocessor:
         preprocessor.medians_ = {k: float(v) for k, v in state["medians"].items()}
         preprocessor.classes_ = {k: list(v) for k, v in state["classes"].items()}
         preprocessor.dropped_all_missing_ = list(state["dropped_all_missing"])
+        # Absent from states serialised before constant columns were tracked.
+        preprocessor.dropped_constant_ = list(state.get("dropped_constant", []))
         return preprocessor
